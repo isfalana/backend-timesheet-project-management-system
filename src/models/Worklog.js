@@ -6,12 +6,12 @@ module.exports = (sequelize) => {
     'Worklog',
     {
       id: {
-        type: DataTypes.UUID,
-        defaultValue: DataTypes.UUIDV4,
+        type: DataTypes.STRING(32),
+        defaultValue: sequelize.literal("generate_dated_id('WL', 'worklog', 'id')"),
         primaryKey: true,
       },
       task_id: {
-        type: DataTypes.UUID,
+        type: DataTypes.STRING(32),
         allowNull: false,
       },
       user_id: {

@@ -91,8 +91,8 @@ module.exports = {
     // 2. Template Kegiatan (Mirip template_tindakan)
     await queryInterface.createTable('template_kegiatan', {
       id: {
-        type: Sequelize.UUID,
-        defaultValue: Sequelize.UUIDV4,
+        type: Sequelize.STRING(32),
+        defaultValue: Sequelize.literal("generate_dated_id('TPL', 'template_kegiatan', 'id')"),
         primaryKey: true,
         allowNull: false,
       },
@@ -166,8 +166,8 @@ module.exports = {
     // 3. Project (Singular)
     await queryInterface.createTable('project', {
       id: {
-        type: Sequelize.UUID,
-        defaultValue: Sequelize.UUIDV4,
+        type: Sequelize.STRING(32),
+        defaultValue: Sequelize.literal("generate_dated_id('PRJ', 'project', 'id')"),
         primaryKey: true,
         allowNull: false,
       },
@@ -260,13 +260,13 @@ module.exports = {
     // 4. Task (Singular)
     await queryInterface.createTable('task', {
       id: {
-        type: Sequelize.UUID,
-        defaultValue: Sequelize.UUIDV4,
+        type: Sequelize.STRING(32),
+        defaultValue: Sequelize.literal("generate_dated_id('TSK', 'task', 'id')"),
         primaryKey: true,
         allowNull: false,
       },
       project_id: {
-        type: Sequelize.UUID,
+        type: Sequelize.STRING(32),
         allowNull: true,
         references: {
           model: 'project',
@@ -297,7 +297,7 @@ module.exports = {
         onDelete: 'RESTRICT',
       },
       template_id: {
-        type: Sequelize.UUID,
+        type: Sequelize.STRING(32),
         allowNull: true,
         references: {
           model: 'template_kegiatan',
@@ -435,13 +435,13 @@ module.exports = {
     // 5. Subtask (Singular)
     await queryInterface.createTable('subtask', {
       id: {
-        type: Sequelize.UUID,
-        defaultValue: Sequelize.UUIDV4,
+        type: Sequelize.STRING(32),
+        defaultValue: Sequelize.literal("generate_dated_id('SUB', 'subtask', 'id')"),
         primaryKey: true,
         allowNull: false,
       },
       task_id: {
-        type: Sequelize.UUID,
+        type: Sequelize.STRING(32),
         allowNull: false,
         references: {
           model: 'task',

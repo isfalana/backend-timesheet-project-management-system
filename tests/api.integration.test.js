@@ -185,12 +185,12 @@ describe('Timesheet Backend API Integration Tests', () => {
 
     it('prevents Kepala Unit from viewing or modifying another unit projects or tasks', async () => {
       const rmProjRes = await request(app)
-        .get(`${API}/projects/55555555-5555-4555-8555-555555555503`)
+        .get(`${API}/projects/PRJ2611300003`)
         .set('Authorization', `Bearer ${kepalaItAuth.access_token}`);
       expect(rmProjRes.status).toBe(403);
 
       const rmTaskRes = await request(app)
-        .get(`${API}/tasks/66666666-6666-4666-8666-666666666603`)
+        .get(`${API}/tasks/TSK2611300003`)
         .set('Authorization', `Bearer ${kepalaItAuth.access_token}`);
       expect(rmTaskRes.status).toBe(403);
     });
@@ -380,10 +380,10 @@ describe('Timesheet Backend API Integration Tests', () => {
   describe('Templates, Attachments, Dashboard & Reports', () => {
     it('creates a routine task from template and uploads/downloads an attachment', async () => {
       const tplTaskRes = await request(app)
-        .post(`${API}/templates/44444444-4444-4444-8444-444444444402/create-task`)
+        .post(`${API}/templates/TPL2611300002/create-task`)
         .set('Authorization', `Bearer ${staffIt1Auth.access_token}`)
         .send({
-          project_id: '55555555-5555-4555-8555-555555555502',
+          project_id: 'PRJ2611300002',
           deadline: '2026-11-30',
         });
       expect(tplTaskRes.status).toBe(201);

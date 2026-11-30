@@ -10,12 +10,12 @@ module.exports = (sequelize) => {
     'Task',
     {
       id: {
-        type: DataTypes.UUID,
-        defaultValue: DataTypes.UUIDV4,
+        type: DataTypes.STRING(32),
+        defaultValue: sequelize.literal("generate_dated_id('TSK', 'task', 'id')"),
         primaryKey: true,
       },
       project_id: {
-        type: DataTypes.UUID,
+        type: DataTypes.STRING(32),
         allowNull: true,
       },
       unit_id: {
@@ -28,7 +28,7 @@ module.exports = (sequelize) => {
         defaultValue: 'P-03',
       },
       template_id: {
-        type: DataTypes.UUID,
+        type: DataTypes.STRING(32),
         allowNull: true,
       },
       assignee_id: {

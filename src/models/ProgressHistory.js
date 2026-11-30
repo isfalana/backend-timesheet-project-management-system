@@ -5,16 +5,16 @@ module.exports = (sequelize) => {
     'ProgressHistory',
     {
       id: {
-        type: DataTypes.UUID,
-        defaultValue: DataTypes.UUIDV4,
+        type: DataTypes.STRING(32),
+        defaultValue: sequelize.literal("generate_dated_id('HIST', 'task_history', 'id')"),
         primaryKey: true,
       },
       task_id: {
-        type: DataTypes.UUID,
+        type: DataTypes.STRING(32),
         allowNull: false,
       },
       worklog_id: {
-        type: DataTypes.UUID,
+        type: DataTypes.STRING(32),
         allowNull: true,
       },
       actor_id: {

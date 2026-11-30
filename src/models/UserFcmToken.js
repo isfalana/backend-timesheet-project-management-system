@@ -5,8 +5,8 @@ module.exports = (sequelize) => {
     'UserFcmToken',
     {
       id_fcm: {
-        type: DataTypes.UUID,
-        defaultValue: DataTypes.UUIDV4,
+        type: DataTypes.STRING(32),
+        defaultValue: sequelize.literal("generate_dated_id('FCM', 'user_fcm_tokens', 'id_fcm')"),
         primaryKey: true,
       },
       id_nik: {

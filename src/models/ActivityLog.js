@@ -5,8 +5,8 @@ module.exports = (sequelize) => {
     'ActivityLog',
     {
       id: {
-        type: DataTypes.UUID,
-        defaultValue: DataTypes.UUIDV4,
+        type: DataTypes.STRING(32),
+        defaultValue: sequelize.literal("generate_dated_id('LOG', 'activity_logs', 'id')"),
         primaryKey: true,
       },
       user_id: {

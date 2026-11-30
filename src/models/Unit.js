@@ -11,7 +11,7 @@ module.exports = (sequelize) => {
         defaultValue: sequelize.literal("generate_prefixed_id('UNIT-', 'seq_unit_id')"),
       },
       workspace_id: {
-        type: DataTypes.UUID,
+        type: DataTypes.STRING(32),
         allowNull: false,
       },
       nik_karyawan: {

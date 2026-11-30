@@ -5,16 +5,16 @@ module.exports = (sequelize) => {
     'TaskAttachment',
     {
       id: {
-        type: DataTypes.UUID,
-        defaultValue: DataTypes.UUIDV4,
+        type: DataTypes.STRING(32),
+        defaultValue: sequelize.literal("generate_dated_id('ATT', 'task_attachment', 'id')"),
         primaryKey: true,
       },
       task_id: {
-        type: DataTypes.UUID,
+        type: DataTypes.STRING(32),
         allowNull: false,
       },
       worklog_id: {
-        type: DataTypes.UUID,
+        type: DataTypes.STRING(32),
         allowNull: true,
       },
       file_name: {
