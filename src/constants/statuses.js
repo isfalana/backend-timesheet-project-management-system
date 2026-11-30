@@ -1,0 +1,94 @@
+const TASK_STATUS = Object.freeze({
+  DRAFT: 'DRAFT',
+  IN_PROGRESS: 'IN_PROGRESS',
+  SUBMITTED: 'SUBMITTED',
+  APPROVED: 'APPROVED',
+  REVISION: 'REVISION',
+});
+
+const TASK_STATUS_LIST = Object.values(TASK_STATUS);
+
+const PROJECT_STATUS = Object.freeze({
+  PLANNING: 'PLANNING',
+  ACTIVE: 'ACTIVE',
+  ON_HOLD: 'ON_HOLD',
+  COMPLETED: 'COMPLETED',
+  ARCHIVED: 'ARCHIVED',
+});
+
+const PROJECT_STATUS_LIST = Object.values(PROJECT_STATUS);
+
+const WORK_MODE = Object.freeze({
+  PROJECT: 'PROJECT',
+  ROUTINE: 'ROUTINE',
+});
+
+const WORK_MODE_LIST = Object.values(WORK_MODE);
+
+const PRIORITY = Object.freeze({
+  LOW: 'LOW',
+  MEDIUM: 'MEDIUM',
+  HIGH: 'HIGH',
+  URGENT: 'URGENT',
+});
+
+const PRIORITY_LIST = Object.values(PRIORITY);
+
+const WORKLOG_APPROVAL_STATUS = Object.freeze({
+  RECORDED: 'RECORDED',
+  APPROVED: 'APPROVED',
+  REVISION: 'REVISION',
+});
+
+const WORKLOG_APPROVAL_STATUS_LIST = Object.values(WORKLOG_APPROVAL_STATUS);
+
+const TEMPLATE_FREQUENCY = Object.freeze({
+  DAILY: 'DAILY',
+  WEEKLY: 'WEEKLY',
+  MONTHLY: 'MONTHLY',
+  AD_HOC: 'AD_HOC',
+});
+
+const TEMPLATE_FREQUENCY_LIST = Object.values(TEMPLATE_FREQUENCY);
+
+const COMMENT_TYPE = Object.freeze({
+  NOTE: 'NOTE',
+  OBSTACLE: 'OBSTACLE',
+  REVIEW: 'REVIEW',
+  REVISION: 'REVISION',
+  APPROVAL: 'APPROVAL',
+});
+
+const COMMENT_TYPE_LIST = Object.values(COMMENT_TYPE);
+
+/**
+ * Valid workflow transitions per user choice:
+ * Draft -> In Progress -> Submitted -> Approved / Revision
+ * Revision can move back to In Progress or be resubmitted directly.
+ * Approved can be reopened into Revision by Kepala Unit / Admin if fixes are needed.
+ */
+const ALLOWED_TASK_TRANSITIONS = Object.freeze({
+  [TASK_STATUS.DRAFT]: [TASK_STATUS.IN_PROGRESS, TASK_STATUS.SUBMITTED],
+  [TASK_STATUS.IN_PROGRESS]: [TASK_STATUS.DRAFT, TASK_STATUS.SUBMITTED],
+  [TASK_STATUS.SUBMITTED]: [TASK_STATUS.APPROVED, TASK_STATUS.REVISION],
+  [TASK_STATUS.APPROVED]: [TASK_STATUS.REVISION],
+  [TASK_STATUS.REVISION]: [TASK_STATUS.IN_PROGRESS, TASK_STATUS.SUBMITTED],
+});
+
+module.exports = {
+  TASK_STATUS,
+  TASK_STATUS_LIST,
+  PROJECT_STATUS,
+  PROJECT_STATUS_LIST,
+  WORK_MODE,
+  WORK_MODE_LIST,
+  PRIORITY,
+  PRIORITY_LIST,
+  WORKLOG_APPROVAL_STATUS,
+  WORKLOG_APPROVAL_STATUS_LIST,
+  TEMPLATE_FREQUENCY,
+  TEMPLATE_FREQUENCY_LIST,
+  COMMENT_TYPE,
+  COMMENT_TYPE_LIST,
+  ALLOWED_TASK_TRANSITIONS,
+};

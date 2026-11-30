@@ -1,0 +1,136 @@
+const { SystemSetting } = require('../models');
+const { recordActivity } = require('./audit.service');
+
+const DEFAULT_WORK_HOURS_POLICY = Object.freeze({
+  standard_daily_minutes: 480, // 8 jam standar
+  max_daily_minutes: 1440, // 24 jam maksimal per hari
+  warn_over_minutes: 480, // Peringatan jika melebihi 8 jam/hari
+  allow_future_worklog_days: 0, // Tidak boleh input tanggal masa depan
+});
+
+const DEFAULT_ROLE_PERMISSIONS = Object.freeze({
+  ADMIN: [
+    'workspace:manage',
+    'unit:manage',
+    'user:manage',
+    'template:manage_global',
+    'project:manage_all',
+    'task:manage_all',
+    'task:approve',
+    'worklog:manage_all',
+    'dashboard:global',
+    'report:global_export',
+    'settings:manage',
+  ],
+  KEPALA_UNIT: [
+    'unit:view_own',
+    'template:manage_unit',
+    'project:manage_unit',
+    'task:manage_unit',
+    'task:approve_unit',
+    'worklog:view_unit',
+    'worklog:review_unit',
+    'dashboard:unit',
+    'report:unit_export',
+  ],
+  STAFF: [
+    'project:view_unit',
+    'task:view_own',
+    'task:create_own',
+    'task:update_own',
+    'subtask:manage_own',
+    'worklog:manage_own',
+    'dashboard:own',
+    'profile:manage_own',
+  ],
+});
+
+const getSetting = async (key, defaultValue = null) => {
+  const record = await SystemSetting.findByPk(key);
+  if (!record) {
+    return defaultValue;
+  }
+  return record.value;
+};
+
+const getWorkHoursPolicy = async () => {
+  const stored = await getSetting('work_hours_policy', null);
+  return {
+    ...DEFAULT_WORK_HOURS_POLICY,
+    ...(stored || {}),
+  };
+};
+
+const getAllSettings = async () => {
+  const rows = await SystemSetting.findAll({ order: [['key', 'ASC']] });
+  const map = {};
+  for (const row of rows) {
+    map[row.key] = {
+      key: row.key,
+      value: row.value,
+      description: row.description,
+      updated_by: row.updated_by,
+      updated_at: row.updated_at,
+    };
+  }
+
+  if (!map.work_hours_policy) {
+    map.work_hours_policy = {
+      key: 'work_hours_policy',
+      value: DEFAULT_WORK_HOURS_POLICY,
+      description: 'Kebijakan validasi jam kerja harian',
+      updated_by: null,
+      updated_at: null,
+    };
+  }
+
+  if (!map.role_permissions) {
+    map.role_permissions = {
+      key: 'role_permissions',
+      value: DEFAULT_ROLE_PERMISSIONS,
+      description: 'Matriks kapabilitas per role',
+      updated_by: null,
+      updated_at: null,
+    };
+  }
+
+  return map;
+};
+
+const updateSetting = async (key, value, actorId, description = null, ipAddress = null) => {
+  const existing = await SystemSetting.findByPk(key);
+  let record;
+  if (existing) {
+    record = await existing.update({
+      value,
+      description: description !== null ? description : existing.description,
+      updated_by: actorId,
+    });
+  } else {
+    record = await SystemSetting.create({
+      key,
+      value,
+      description,
+      updated_by: actorId,
+    });
+  }
+
+  await recordActivity({
+    userId: actorId,
+    action: 'SETTING_UPDATED',
+    entityType: 'system_setting',
+    metadata: { key, value },
+    ipAddress,
+  });
+
+  return record;
+};
+
+module.exports = {
+  DEFAULT_WORK_HOURS_POLICY,
+  DEFAULT_ROLE_PERMISSIONS,
+  getSetting,
+  getWorkHoursPolicy,
+  getAllSettings,
+  updateSetting,
+};
