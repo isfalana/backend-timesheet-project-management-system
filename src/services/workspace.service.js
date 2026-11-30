@@ -8,7 +8,7 @@ const listWorkspaces = async () => {
       {
         model: Unit,
         as: 'units',
-        attributes: ['id', 'name', 'code', 'is_active', 'head_user_id'],
+        attributes: ['id_unit', 'nama_unit', 'nik_karyawan', 'deleted_at'],
       },
     ],
     order: [['created_at', 'ASC']],
@@ -21,7 +21,7 @@ const getWorkspaceById = async (id) => {
       {
         model: Unit,
         as: 'units',
-        attributes: ['id', 'name', 'code', 'description', 'is_active', 'head_user_id'],
+        attributes: ['id_unit', 'nama_unit', 'nik_karyawan', 'deleted_at'],
       },
     ],
   });

@@ -2,6 +2,8 @@ const { z } = require('zod');
 const { TEMPLATE_FREQUENCY_LIST } = require('../constants/statuses');
 const {
   uuidSchema,
+  unitIdSchema,
+  nikSchema,
   booleanQuerySchema,
   dateOnlySchema,
   idParamSchema,
@@ -10,7 +12,7 @@ const {
 
 const listTemplatesSchema = {
   query: paginationQuerySchema.extend({
-    unit_id: uuidSchema.optional(),
+    unit_id: unitIdSchema.optional(),
     frequency: z.enum(TEMPLATE_FREQUENCY_LIST).optional(),
     is_active: booleanQuerySchema.optional(),
     include_global: booleanQuerySchema.optional(),
@@ -19,7 +21,7 @@ const listTemplatesSchema = {
 
 const createTemplateSchema = {
   body: z.object({
-    unit_id: uuidSchema.nullable().optional(),
+    unit_id: unitIdSchema.nullable().optional(),
     name: z.string().trim().min(2).max(150),
     description: z.string().trim().max(2000).nullable().optional(),
     default_target: z.string().trim().max(1000).nullable().optional(),
@@ -32,7 +34,7 @@ const createTemplateSchema = {
 const updateTemplateSchema = {
   params: idParamSchema,
   body: z.object({
-    unit_id: uuidSchema.nullable().optional(),
+    unit_id: unitIdSchema.nullable().optional(),
     name: z.string().trim().min(2).max(150).optional(),
     description: z.string().trim().max(2000).nullable().optional(),
     default_target: z.string().trim().max(1000).nullable().optional(),
@@ -46,7 +48,7 @@ const createTaskFromTemplateSchema = {
   params: idParamSchema,
   body: z.object({
     project_id: uuidSchema,
-    assignee_id: uuidSchema.nullable().optional(),
+    assignee_id: nikSchema.nullable().optional(),
     title: z.string().trim().min(2).max(200).optional(),
     deadline: dateOnlySchema.nullable().optional(),
     start_date: dateOnlySchema.nullable().optional(),

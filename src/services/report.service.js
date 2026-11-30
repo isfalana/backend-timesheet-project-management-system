@@ -1,6 +1,6 @@
 const { Op } = require('sequelize');
-const { Task, Worklog, Project, Unit, User } = require('../models');
-const { ROLES } = require('../constants/roles');
+const { Task, Worklog, Project, Unit, User, Role } = require('../models');
+const { ROLES, getRoleName } = require('../constants/roles');
 const { TASK_STATUS } = require('../constants/statuses');
 const { resolveUnitScope } = require('../middleware/authorize');
 const {
@@ -33,6 +33,7 @@ const resolveDateWindow = (query) => {
 };
 
 const getTasksReport = async (query, actor) => {
+  const actorRole = getRoleName(actor);
   const scopedUnitId = resolveUnitScope(actor, query.unit_id);
   const where = {};
   if (scopedUnitId) where.unit_id = scopedUnitId;
@@ -40,8 +41,8 @@ const getTasksReport = async (query, actor) => {
   if (query.status) where.status = query.status;
   if (query.work_mode) where.work_mode = query.work_mode;
 
-  if (actor.role === ROLES.STAFF) {
-    where[Op.or] = [{ assignee_id: actor.id }, { created_by: actor.id }];
+  if (actorRole === ROLES.STAFF) {
+    where[Op.or] = [{ assignee_id: actor.id_nik }, { created_by: actor.id_nik }];
   } else if (query.user_id) {
     where.assignee_id = query.user_id;
   }
@@ -61,9 +62,9 @@ const getTasksReport = async (query, actor) => {
   const tasks = await Task.findAll({
     where,
     include: [
-      { model: Unit, as: 'unit', attributes: ['id', 'name', 'code'] },
+      { model: Unit, as: 'unit', attributes: ['id_unit', 'nama_unit'] },
       { model: Project, as: 'project', attributes: ['id', 'name', 'code', 'project_type'] },
-      { model: User, as: 'assignee', attributes: ['id', 'username', 'full_name'] },
+      { model: User, as: 'assignee', attributes: ['id_nik', 'nama_karyawan'] },
     ],
     order: [['created_at', 'DESC']],
   });
@@ -90,6 +91,7 @@ const getTasksReport = async (query, actor) => {
 };
 
 const getWorklogsReport = async (query, actor) => {
+  const actorRole = getRoleName(actor);
   const scopedUnitId = resolveUnitScope(actor, query.unit_id);
   const { start_date, end_date } = resolveDateWindow(query);
 
@@ -97,8 +99,8 @@ const getWorklogsReport = async (query, actor) => {
     work_date: { [Op.gte]: start_date, [Op.lte]: end_date },
   };
   if (scopedUnitId) where.unit_id = scopedUnitId;
-  if (actor.role === ROLES.STAFF) {
-    where.user_id = actor.id;
+  if (actorRole === ROLES.STAFF) {
+    where.user_id = actor.id_nik;
   } else if (query.user_id) {
     where.user_id = query.user_id;
   }
@@ -115,8 +117,13 @@ const getWorklogsReport = async (query, actor) => {
     where,
     include: [
       taskInclude,
-      { model: User, as: 'user', attributes: ['id', 'username', 'full_name', 'role'] },
-      { model: Unit, as: 'unit', attributes: ['id', 'name', 'code'] },
+      {
+        model: User,
+        as: 'user',
+        attributes: ['id_nik', 'nama_karyawan', 'id_role'],
+        include: [{ model: Role, as: 'role', attributes: ['id_role', 'nama_role'] }],
+      },
+      { model: Unit, as: 'unit', attributes: ['id_unit', 'nama_unit'] },
     ],
     order: [['work_date', 'DESC'], ['created_at', 'DESC']],
   });
@@ -128,10 +135,9 @@ const getWorklogsReport = async (query, actor) => {
     totalMinutes += w.duration_minutes;
     if (!userSummaryMap[w.user_id]) {
       userSummaryMap[w.user_id] = {
-        user_id: w.user_id,
-        full_name: w.user?.full_name || '',
-        username: w.user?.username || '',
-        unit_name: w.unit?.name || '',
+        id_nik: w.user_id,
+        nama_karyawan: w.user?.nama_karyawan || '',
+        nama_unit: w.unit?.nama_unit || '',
         worklog_count: 0,
         total_minutes: 0,
         active_dates: new Set(),
@@ -143,10 +149,9 @@ const getWorklogsReport = async (query, actor) => {
   }
 
   const byUser = Object.values(userSummaryMap).map((entry) => ({
-    user_id: entry.user_id,
-    full_name: entry.full_name,
-    username: entry.username,
-    unit_name: entry.unit_name,
+    id_nik: entry.id_nik,
+    nama_karyawan: entry.nama_karyawan,
+    nama_unit: entry.nama_unit,
     worklog_count: entry.worklog_count,
     total_minutes: entry.total_minutes,
     logged_days: entry.active_dates.size,
@@ -165,29 +170,36 @@ const getWorklogsReport = async (query, actor) => {
 };
 
 const getWorklogCompletenessReport = async (query, actor) => {
+  const actorRole = getRoleName(actor);
   const scopedUnitId = resolveUnitScope(actor, query.unit_id);
   const { start_date, end_date } = resolveDateWindow(query);
 
   const expectedDates = listDatesBetween(start_date, end_date);
-  const memberWhere = {
-    is_active: true,
-    role: { [Op.in]: [ROLES.STAFF, ROLES.KEPALA_UNIT] },
-  };
-  if (scopedUnitId) memberWhere.unit_id = scopedUnitId;
-  if (actor.role === ROLES.STAFF) {
-    memberWhere.id = actor.id;
+  const memberWhere = {};
+  if (scopedUnitId) memberWhere.id_unit = scopedUnitId;
+  if (actorRole === ROLES.STAFF) {
+    memberWhere.id_nik = actor.id_nik;
   } else if (query.user_id) {
-    memberWhere.id = query.user_id;
+    memberWhere.id_nik = query.user_id;
   }
 
   const members = await User.findAll({
     where: memberWhere,
-    attributes: ['id', 'username', 'full_name', 'role', 'unit_id'],
-    include: [{ model: Unit, as: 'unit', attributes: ['id', 'name', 'code'] }],
-    order: [['full_name', 'ASC']],
+    attributes: ['id_nik', 'nama_karyawan', 'id_role', 'id_unit'],
+    include: [
+      { model: Unit, as: 'unit', attributes: ['id_unit', 'nama_unit'] },
+      {
+        model: Role,
+        as: 'role',
+        attributes: ['id_role', 'nama_role'],
+        where: { nama_role: { [Op.in]: [ROLES.STAFF, ROLES.KEPALA_UNIT] } },
+        required: true,
+      },
+    ],
+    order: [['nama_karyawan', 'ASC']],
   });
 
-  const memberIds = members.map((m) => m.id);
+  const memberIds = members.map((m) => m.id_nik);
   const worklogs = memberIds.length
     ? await Worklog.findAll({
         where: {
@@ -210,7 +222,7 @@ const getWorklogCompletenessReport = async (query, actor) => {
   }
 
   const items = members.map((m) => {
-    const info = logsByUser[m.id] || { dates: new Set(), totalMinutes: 0, entryCount: 0 };
+    const info = logsByUser[m.id_nik] || { dates: new Set(), totalMinutes: 0, entryCount: 0 };
     const missingDates = expectedDates.filter((d) => !info.dates.has(d));
     const loggedDays = info.dates.size;
     const completenessPercent = expectedDates.length
@@ -218,9 +230,8 @@ const getWorklogCompletenessReport = async (query, actor) => {
       : 0;
 
     return {
-      user_id: m.id,
-      username: m.username,
-      full_name: m.full_name,
+      id_nik: m.id_nik,
+      nama_karyawan: m.nama_karyawan,
       role: m.role,
       unit: m.unit,
       total_days_in_range: expectedDates.length,
@@ -248,10 +259,11 @@ const exportReportCsv = async (query, actor) => {
     const csvContent = toCsv(
       [
         { label: 'Tanggal', key: 'work_date' },
-        { label: 'Unit', accessor: (r) => r.unit?.name || '' },
+        { label: 'Unit', accessor: (r) => r.unit?.nama_unit || '' },
         { label: 'Project', accessor: (r) => r.task?.project?.name || '' },
         { label: 'Task', accessor: (r) => r.task?.title || '' },
-        { label: 'Pegawai', accessor: (r) => r.user?.full_name || '' },
+        { label: 'NIK', accessor: (r) => r.user?.id_nik || '' },
+        { label: 'Pegawai', accessor: (r) => r.user?.nama_karyawan || '' },
         { label: 'Durasi (Menit)', key: 'duration_minutes' },
         { label: 'Progres (%)', key: 'progress_percent' },
         { label: 'Deskripsi Pekerjaan', key: 'description' },
@@ -271,10 +283,10 @@ const exportReportCsv = async (query, actor) => {
     const report = await getWorklogCompletenessReport(query, actor);
     const csvContent = toCsv(
       [
-        { label: 'Pegawai', key: 'full_name' },
-        { label: 'Username', key: 'username' },
-        { label: 'Role', key: 'role' },
-        { label: 'Unit', accessor: (r) => r.unit?.name || '' },
+        { label: 'NIK', key: 'id_nik' },
+        { label: 'Pegawai', key: 'nama_karyawan' },
+        { label: 'Role', accessor: (r) => r.role?.nama_role || '' },
+        { label: 'Unit', accessor: (r) => r.unit?.nama_unit || '' },
         { label: 'Total Hari Rentang', key: 'total_days_in_range' },
         { label: 'Hari Terisi', key: 'logged_days' },
         { label: 'Hari Kosong', key: 'missing_days_count' },
@@ -292,14 +304,14 @@ const exportReportCsv = async (query, actor) => {
   const report = await getTasksReport(query, actor);
   const csvContent = toCsv(
     [
-      { label: 'Unit', accessor: (r) => r.unit?.name || '' },
+      { label: 'Unit', accessor: (r) => r.unit?.nama_unit || '' },
       { label: 'Project', accessor: (r) => r.project?.name || '' },
       { label: 'Judul Task', key: 'title' },
       { label: 'Mode Kerja', key: 'work_mode' },
       { label: 'Prioritas', key: 'priority' },
       { label: 'Status', key: 'status' },
       { label: 'Progres (%)', key: 'progress_percent' },
-      { label: 'Penanggung Jawab', accessor: (r) => r.assignee?.full_name || '' },
+      { label: 'Penanggung Jawab', accessor: (r) => r.assignee?.nama_karyawan || '' },
       { label: 'Estimasi (Menit)', key: 'estimated_minutes' },
       { label: 'Realisasi (Menit)', key: 'actual_minutes' },
       { label: 'Deadline', key: 'deadline' },

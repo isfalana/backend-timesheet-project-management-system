@@ -1,6 +1,15 @@
 const { z } = require('zod');
 
 const uuidSchema = z.string().uuid('Format UUID tidak valid');
+const unitIdSchema = z.string().trim().min(1, 'id_unit wajib diisi').max(20, 'id_unit maksimal 20 karakter');
+const roleIdSchema = z.string().trim().min(1, 'id_role wajib diisi').max(20, 'id_role maksimal 20 karakter');
+const nikSchema = z
+  .string()
+  .trim()
+  .min(1, 'id_nik wajib diisi')
+  .max(32, 'id_nik maksimal 32 karakter')
+  .regex(/^[a-zA-Z0-9._-]+$/, 'id_nik hanya boleh huruf, angka, titik, underscore, atau strip');
+
 const dateOnlySchema = z
   .string()
   .regex(/^\d{4}-\d{2}-\d{2}$/, 'Format tanggal harus YYYY-MM-DD')
@@ -17,6 +26,18 @@ const idParamSchema = z.object({
   id: uuidSchema,
 });
 
+const unitIdParamSchema = z.object({
+  id: unitIdSchema,
+});
+
+const roleIdParamSchema = z.object({
+  id: roleIdSchema,
+});
+
+const nikParamSchema = z.object({
+  id: nikSchema,
+});
+
 const paginationQuerySchema = z.object({
   page: z.coerce.number().int().min(1).optional(),
   limit: z.coerce.number().int().min(1).max(100).optional(),
@@ -27,8 +48,14 @@ const paginationQuerySchema = z.object({
 
 module.exports = {
   uuidSchema,
+  unitIdSchema,
+  roleIdSchema,
+  nikSchema,
   dateOnlySchema,
   booleanQuerySchema,
   idParamSchema,
+  unitIdParamSchema,
+  roleIdParamSchema,
+  nikParamSchema,
   paginationQuerySchema,
 };

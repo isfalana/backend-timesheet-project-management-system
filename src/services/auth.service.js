@@ -1,11 +1,26 @@
 const crypto = require('crypto');
 const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
-const { Op } = require('sequelize');
 const env = require('../config/env');
-const { sequelize, User, Unit, RefreshToken } = require('../models');
+const { sequelize, User, Unit, Role, RefreshToken } = require('../models');
+const { ROLES, getRoleName } = require('../constants/roles');
 const ApiError = require('../utils/ApiError');
 const { recordActivity } = require('./audit.service');
+
+const AUTH_USER_INCLUDE = [
+  {
+    model: Unit,
+    as: 'unit',
+    paranoid: false,
+    attributes: ['id_unit', 'nama_unit', 'nik_karyawan', 'workspace_id', 'deleted_at'],
+  },
+  {
+    model: Role,
+    as: 'role',
+    paranoid: false,
+    attributes: ['id_role', 'nama_role', 'izin_akses', 'deleted_at'],
+  },
+];
 
 const hashRefreshToken = (rawToken) => {
   return crypto.createHash('sha256').update(rawToken).digest('hex');
@@ -14,10 +29,10 @@ const hashRefreshToken = (rawToken) => {
 const generateAccessToken = (user) => {
   return jwt.sign(
     {
-      sub: user.id,
-      role: user.role,
-      unit_id: user.unit_id,
-      username: user.username,
+      sub: user.id_nik,
+      id_role: user.id_role,
+      role: getRoleName(user),
+      id_unit: user.id_unit,
     },
     env.JWT_ACCESS_SECRET,
     { expiresIn: env.JWT_ACCESS_EXPIRES_IN }
@@ -31,7 +46,7 @@ const issueRefreshToken = async ({ userId, userAgent = null, ipAddress = null, t
 
   const record = await RefreshToken.create(
     {
-      user_id: userId,
+      id_nik: userId,
       token_hash: tokenHash,
       expires_at: expiresAt,
       user_agent: userAgent ? String(userAgent).slice(0, 255) : null,
@@ -43,64 +58,66 @@ const issueRefreshToken = async ({ userId, userAgent = null, ipAddress = null, t
   return { rawToken, record };
 };
 
-const buildUserPayload = async (userId) => {
-  return User.findByPk(userId, {
+const buildUserPayload = async (idNik) => {
+  return User.findByPk(idNik, {
     include: [
       {
         model: Unit,
         as: 'unit',
-        attributes: ['id', 'name', 'code', 'workspace_id', 'is_active'],
+        attributes: ['id_unit', 'nama_unit', 'nik_karyawan', 'workspace_id'],
+      },
+      {
+        model: Role,
+        as: 'role',
+        attributes: ['id_role', 'nama_role', 'izin_akses'],
       },
     ],
   });
 };
 
-const login = async ({ identifier, password, userAgent = null, ipAddress = null }) => {
-  const normalized = identifier.trim();
-  const userWithPass = await User.scope('withPassword').findOne({
-    where: {
-      [Op.or]: [{ username: normalized }, { email: normalized.toLowerCase() }],
-    },
-    include: [
-      {
-        model: Unit,
-        as: 'unit',
-        attributes: ['id', 'name', 'code', 'workspace_id', 'is_active'],
-      },
-    ],
+const login = async ({ idNik, password, userAgent = null, ipAddress = null }) => {
+  const normalizedNik = idNik.trim();
+  const userWithPass = await User.scope('withPassword').findByPk(normalizedNik, {
+    paranoid: false,
+    include: AUTH_USER_INCLUDE,
   });
 
   if (!userWithPass) {
-    throw ApiError.unauthorized('Username/email atau kata sandi salah', 'INVALID_CREDENTIALS');
+    throw ApiError.unauthorized('id_nik atau kata sandi salah', 'INVALID_CREDENTIALS');
   }
 
-  const isPasswordValid = await bcrypt.compare(password, userWithPass.password_hash);
+  const isPasswordValid = await bcrypt.compare(password, userWithPass.password);
   if (!isPasswordValid) {
-    throw ApiError.unauthorized('Username/email atau kata sandi salah', 'INVALID_CREDENTIALS');
+    throw ApiError.unauthorized('id_nik atau kata sandi salah', 'INVALID_CREDENTIALS');
   }
 
-  if (!userWithPass.is_active) {
+  if (userWithPass.deleted_at) {
     throw ApiError.forbidden('Akun Anda dinonaktifkan. Hubungi Admin.', 'ACCOUNT_INACTIVE');
   }
 
-  if (userWithPass.unit && !userWithPass.unit.is_active && userWithPass.role !== 'ADMIN') {
+  if (!userWithPass.role || userWithPass.role.deleted_at) {
+    throw ApiError.forbidden('Role akun Anda sedang nonaktif.', 'ROLE_INACTIVE');
+  }
+
+  const roleName = getRoleName(userWithPass);
+  if (userWithPass.unit && userWithPass.unit.deleted_at && roleName !== ROLES.ADMIN) {
     throw ApiError.forbidden('Unit kerja Anda sedang nonaktif.', 'UNIT_INACTIVE');
   }
 
-  await userWithPass.update({ last_login_at: new Date() });
+  await userWithPass.update({ last_login: new Date() });
 
   const accessToken = generateAccessToken(userWithPass);
   const { rawToken: refreshToken } = await issueRefreshToken({
-    userId: userWithPass.id,
+    userId: userWithPass.id_nik,
     userAgent,
     ipAddress,
   });
 
   await recordActivity({
-    userId: userWithPass.id,
+    userId: userWithPass.id_nik,
     action: 'USER_LOGIN',
     entityType: 'user',
-    entityId: userWithPass.id,
+    entityId: userWithPass.id_nik,
     ipAddress,
   });
 
@@ -128,12 +145,9 @@ const refresh = async ({ refreshToken, userAgent = null, ipAddress = null }) => 
     }
 
     if (existing.revoked_at) {
-      // Reuse detection: revoke all active refresh tokens outside the rolled-back transaction so revocation persists
       await RefreshToken.update(
         { revoked_at: new Date() },
-        {
-          where: { user_id: existing.user_id, revoked_at: null },
-        }
+        { where: { id_nik: existing.id_nik, revoked_at: null } }
       );
       throw ApiError.unauthorized('Refresh token telah digunakan ulang dan dicabut demi keamanan', 'TOKEN_REUSE_DETECTED');
     }
@@ -143,27 +157,27 @@ const refresh = async ({ refreshToken, userAgent = null, ipAddress = null }) => 
       throw ApiError.unauthorized('Refresh token telah kedaluwarsa, silakan login ulang', 'REFRESH_TOKEN_EXPIRED');
     }
 
-    const user = await User.findByPk(existing.user_id, {
-      include: [
-        {
-          model: Unit,
-          as: 'unit',
-          attributes: ['id', 'name', 'code', 'workspace_id', 'is_active'],
-        },
-      ],
+    const user = await User.findByPk(existing.id_nik, {
+      paranoid: false,
+      include: AUTH_USER_INCLUDE,
       transaction: t,
     });
 
-    if (!user || !user.is_active) {
+    if (!user || user.deleted_at) {
       throw ApiError.forbidden('Akun tidak aktif atau tidak ditemukan', 'ACCOUNT_INACTIVE');
     }
 
-    if (user.unit && !user.unit.is_active && user.role !== 'ADMIN') {
+    if (!user.role || user.role.deleted_at) {
+      throw ApiError.forbidden('Role akun Anda sedang nonaktif', 'ROLE_INACTIVE');
+    }
+
+    const roleName = getRoleName(user);
+    if (user.unit && user.unit.deleted_at && roleName !== ROLES.ADMIN) {
       throw ApiError.forbidden('Unit kerja Anda sedang nonaktif', 'UNIT_INACTIVE');
     }
 
     const { rawToken: newRefreshToken, record: newRecord } = await issueRefreshToken({
-      userId: user.id,
+      userId: user.id_nik,
       userAgent,
       ipAddress,
       transaction: t,
@@ -172,7 +186,7 @@ const refresh = async ({ refreshToken, userAgent = null, ipAddress = null }) => 
     await existing.update(
       {
         revoked_at: new Date(),
-        replaced_by_token_id: newRecord.id,
+        replaced_by_token_id: newRecord.id_session,
       },
       { transaction: t }
     );
@@ -209,7 +223,7 @@ const logout = async ({ refreshToken, userId = null, ipAddress = null }) => {
 const logoutAll = async (userId, ipAddress = null) => {
   await RefreshToken.update(
     { revoked_at: new Date() },
-    { where: { user_id: userId, revoked_at: null } }
+    { where: { id_nik: userId, revoked_at: null } }
   );
   await recordActivity({
     userId,
@@ -220,46 +234,43 @@ const logoutAll = async (userId, ipAddress = null) => {
   });
 };
 
-const getProfile = async (userId) => {
-  const user = await buildUserPayload(userId);
+const getProfile = async (idNik) => {
+  const user = await buildUserPayload(idNik);
   if (!user) {
     throw ApiError.notFound('Profil pengguna tidak ditemukan');
   }
   return user;
 };
 
-const updateProfile = async (userId, payload, ipAddress = null) => {
-  const user = await User.findByPk(userId);
+const updateProfile = async (idNik, payload, ipAddress = null) => {
+  const user = await User.findByPk(idNik);
   if (!user) {
     throw ApiError.notFound('Pengguna tidak ditemukan');
   }
 
   const updates = {};
-  if (payload.full_name !== undefined) updates.full_name = payload.full_name;
-  if (payload.email !== undefined) updates.email = payload.email.toLowerCase();
-  if (payload.position !== undefined) updates.position = payload.position;
-  if (payload.phone !== undefined) updates.phone = payload.phone;
+  if (payload.nama_karyawan !== undefined) updates.nama_karyawan = payload.nama_karyawan;
 
   await user.update(updates);
   await recordActivity({
-    userId,
+    userId: idNik,
     action: 'PROFILE_UPDATED',
     entityType: 'user',
-    entityId: userId,
+    entityId: idNik,
     metadata: Object.keys(updates),
     ipAddress,
   });
 
-  return buildUserPayload(userId);
+  return buildUserPayload(idNik);
 };
 
-const changePassword = async (userId, { current_password, new_password }, ipAddress = null) => {
-  const user = await User.scope('withPassword').findByPk(userId);
+const changePassword = async (idNik, { current_password, new_password }, ipAddress = null) => {
+  const user = await User.scope('withPassword').findByPk(idNik);
   if (!user) {
     throw ApiError.notFound('Pengguna tidak ditemukan');
   }
 
-  const valid = await bcrypt.compare(current_password, user.password_hash);
+  const valid = await bcrypt.compare(current_password, user.password);
   if (!valid) {
     throw ApiError.badRequest('Kata sandi saat ini salah', null, 'INVALID_CURRENT_PASSWORD');
   }
@@ -267,22 +278,16 @@ const changePassword = async (userId, { current_password, new_password }, ipAddr
   const newHash = await bcrypt.hash(new_password, 10);
 
   await sequelize.transaction(async (t) => {
-    await user.update(
-      {
-        password_hash: newHash,
-        must_change_password: false,
-      },
-      { transaction: t }
-    );
+    await user.update({ password: newHash }, { transaction: t });
     await RefreshToken.update(
       { revoked_at: new Date() },
-      { where: { user_id: userId, revoked_at: null }, transaction: t }
+      { where: { id_nik: idNik, revoked_at: null }, transaction: t }
     );
     await recordActivity({
-      userId,
+      userId: idNik,
       action: 'PASSWORD_CHANGED',
       entityType: 'user',
-      entityId: userId,
+      entityId: idNik,
       ipAddress,
       transaction: t,
     });

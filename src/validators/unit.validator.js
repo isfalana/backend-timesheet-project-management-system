@@ -1,8 +1,9 @@
 const { z } = require('zod');
 const {
   uuidSchema,
+  nikSchema,
   booleanQuerySchema,
-  idParamSchema,
+  unitIdParamSchema,
   paginationQuerySchema,
 } = require('./common.validator');
 
@@ -10,48 +11,44 @@ const listUnitsSchema = {
   query: paginationQuerySchema.extend({
     workspace_id: uuidSchema.optional(),
     is_active: booleanQuerySchema.optional(),
+    include_deleted: booleanQuerySchema.optional(),
   }),
 };
 
 const createUnitSchema = {
   body: z.object({
     workspace_id: uuidSchema.optional(),
-    name: z.string().trim().min(2).max(120),
-    code: z.string().trim().min(2).max(50).toUpperCase(),
-    description: z.string().trim().max(2000).nullable().optional(),
-    head_user_id: uuidSchema.nullable().optional(),
-    is_active: z.boolean().optional(),
+    nama_unit: z.string().trim().min(2).max(120),
+    nik_karyawan: nikSchema.nullable().optional(),
   }),
 };
 
 const updateUnitSchema = {
-  params: idParamSchema,
+  params: unitIdParamSchema,
   body: z.object({
-    name: z.string().trim().min(2).max(120).optional(),
-    code: z.string().trim().min(2).max(50).toUpperCase().optional(),
-    description: z.string().trim().max(2000).nullable().optional(),
-    head_user_id: uuidSchema.nullable().optional(),
+    nama_unit: z.string().trim().min(2).max(120).optional(),
+    nik_karyawan: nikSchema.nullable().optional(),
     is_active: z.boolean().optional(),
   }),
 };
 
 const assignUnitHeadSchema = {
-  params: idParamSchema,
+  params: unitIdParamSchema,
   body: z.object({
-    head_user_id: uuidSchema.nullable(),
+    nik_karyawan: nikSchema.nullable(),
   }),
 };
 
 const manageUnitMembersSchema = {
-  params: idParamSchema,
+  params: unitIdParamSchema,
   body: z.object({
-    user_ids: z.array(uuidSchema).min(1, 'Minimal 1 user_id harus dipilih'),
+    user_ids: z.array(nikSchema).min(1, 'Minimal 1 id_nik harus dipilih'),
   }),
 };
 
 module.exports = {
   listUnitsSchema,
-  unitIdSchema: { params: idParamSchema },
+  unitIdSchema: { params: unitIdParamSchema },
   createUnitSchema,
   updateUnitSchema,
   assignUnitHeadSchema,

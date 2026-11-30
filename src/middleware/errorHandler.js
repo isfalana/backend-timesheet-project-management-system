@@ -65,9 +65,7 @@ const errorHandler = (err, _req, res, _next) => {
     });
   }
 
-  if (!env.isTest) {
-    console.error('[Unhandled Error]', err);
-  }
+  console.error('[Unhandled Error]', err);
 
   return sendError(res, {
     statusCode: 500,

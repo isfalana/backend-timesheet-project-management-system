@@ -1,15 +1,16 @@
 const { z } = require('zod');
 
 const loginSchema = {
-  body: z.object({
-    identifier: z.string().trim().min(1, 'Username atau email wajib diisi').optional(),
-    username: z.string().trim().min(1).optional(),
-    email: z.string().trim().email().optional(),
-    password: z.string().min(1, 'Kata sandi wajib diisi'),
-  }).refine((data) => Boolean(data.identifier || data.username || data.email), {
-    message: 'Username atau email wajib diisi',
-    path: ['identifier'],
-  }),
+  body: z
+    .object({
+      id_nik: z.string().trim().min(1, 'id_nik wajib diisi').max(32).optional(),
+      identifier: z.string().trim().min(1, 'id_nik wajib diisi').max(32).optional(),
+      password: z.string().min(1, 'Kata sandi wajib diisi'),
+    })
+    .refine((data) => Boolean(data.id_nik || data.identifier), {
+      message: 'id_nik wajib diisi',
+      path: ['id_nik'],
+    }),
 };
 
 const refreshSchema = {
@@ -26,10 +27,7 @@ const logoutSchema = {
 
 const updateProfileSchema = {
   body: z.object({
-    full_name: z.string().trim().min(2).max(150).optional(),
-    email: z.string().trim().email('Format email tidak valid').max(150).optional(),
-    position: z.string().trim().max(120).nullable().optional(),
-    phone: z.string().trim().max(30).nullable().optional(),
+    nama_karyawan: z.string().trim().min(2).max(150),
   }),
 };
 

@@ -1,5 +1,4 @@
 const { DataTypes } = require('sequelize');
-const { COMMENT_TYPE, COMMENT_TYPE_LIST } = require('../constants/statuses');
 
 module.exports = (sequelize) => {
   const TaskComment = sequelize.define(
@@ -15,22 +14,51 @@ module.exports = (sequelize) => {
         allowNull: false,
       },
       user_id: {
-        type: DataTypes.UUID,
+        type: DataTypes.STRING(50),
         allowNull: false,
       },
-      comment_type: {
-        type: DataTypes.ENUM(...COMMENT_TYPE_LIST),
-        allowNull: false,
-        defaultValue: COMMENT_TYPE.NOTE,
-      },
-      content: {
+      comment: {
         type: DataTypes.TEXT,
         allowNull: false,
       },
+      content: {
+        type: DataTypes.VIRTUAL,
+        get() {
+          return this.getDataValue('comment');
+        },
+        set(val) {
+          if (val) this.setDataValue('comment', val);
+        },
+      },
+      comment_type: {
+        type: DataTypes.VIRTUAL,
+        get() {
+          return this.is_revision_note ? 'REVISION' : 'NOTE';
+        },
+        set(val) {
+          this.setDataValue('is_revision_note', val === 'REVISION');
+        },
+      },
+      is_revision_note: {
+        type: DataTypes.BOOLEAN,
+        allowNull: false,
+        defaultValue: false,
+      },
     },
     {
-      tableName: 'task_comments',
+      tableName: 'task_comment',
       underscored: true,
+      paranoid: true,
+      createdAt: 'created_at',
+      updatedAt: 'updated_at',
+      deletedAt: 'deleted_at',
+      hooks: {
+        beforeValidate: (instance) => {
+          if (!instance.comment && instance.content) {
+            instance.comment = instance.content;
+          }
+        },
+      },
     }
   );
 

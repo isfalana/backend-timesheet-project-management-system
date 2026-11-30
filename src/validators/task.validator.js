@@ -7,6 +7,8 @@ const {
 } = require('../constants/statuses');
 const {
   uuidSchema,
+  unitIdSchema,
+  nikSchema,
   dateOnlySchema,
   booleanQuerySchema,
   idParamSchema,
@@ -15,9 +17,9 @@ const {
 
 const listTasksSchema = {
   query: paginationQuerySchema.extend({
-    unit_id: uuidSchema.optional(),
+    unit_id: unitIdSchema.optional(),
     project_id: uuidSchema.optional(),
-    assignee_id: uuidSchema.optional(),
+    assignee_id: nikSchema.optional(),
     status: z.enum(TASK_STATUS_LIST).optional(),
     work_mode: z.enum(WORK_MODE_LIST).optional(),
     priority: z.enum(PRIORITY_LIST).optional(),
@@ -31,7 +33,7 @@ const createTaskSchema = {
   body: z.object({
     project_id: uuidSchema,
     template_id: uuidSchema.nullable().optional(),
-    assignee_id: uuidSchema.nullable().optional(),
+    assignee_id: nikSchema.nullable().optional(),
     title: z.string().trim().min(2).max(200),
     description: z.string().trim().max(4000).nullable().optional(),
     target: z.string().trim().max(2000).nullable().optional(),
@@ -58,7 +60,7 @@ const createTaskSchema = {
 const updateTaskSchema = {
   params: idParamSchema,
   body: z.object({
-    assignee_id: uuidSchema.nullable().optional(),
+    assignee_id: nikSchema.nullable().optional(),
     title: z.string().trim().min(2).max(200).optional(),
     description: z.string().trim().max(4000).nullable().optional(),
     target: z.string().trim().max(2000).nullable().optional(),

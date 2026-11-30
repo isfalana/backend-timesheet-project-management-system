@@ -2,7 +2,25 @@
 
 module.exports = {
   async up(queryInterface, Sequelize) {
-    await queryInterface.createTable('workspaces', {
+    await queryInterface.sequelize.query('CREATE SEQUENCE IF NOT EXISTS seq_role_id START 1;');
+    await queryInterface.sequelize.query('CREATE SEQUENCE IF NOT EXISTS seq_unit_id START 1;');
+    await queryInterface.sequelize.query(`
+      CREATE OR REPLACE FUNCTION generate_prefixed_id(prefix text, seq_name text)
+      RETURNS text AS $$
+      DECLARE
+        v bigint;
+      BEGIN
+        v := nextval(seq_name);
+        IF v < 1000 THEN
+          RETURN prefix || lpad(v::text, 3, '0');
+        END IF;
+        RETURN prefix || v::text;
+      END;
+      $$ LANGUAGE plpgsql;
+    `);
+
+    // 1. Workspace
+    await queryInterface.createTable('workspace', {
       id: {
         type: Sequelize.UUID,
         defaultValue: Sequelize.UUIDV4,
@@ -39,43 +57,77 @@ module.exports = {
       },
     });
 
-    await queryInterface.createTable('units', {
-      id: {
-        type: Sequelize.UUID,
-        defaultValue: Sequelize.UUIDV4,
+    // 2. Role (Singular, aligned with Aplikasi Laporan)
+    await queryInterface.createTable('role', {
+      id_role: {
+        type: Sequelize.STRING(20),
         primaryKey: true,
         allowNull: false,
+        defaultValue: Sequelize.literal("generate_prefixed_id('ROLE-', 'seq_role_id')"),
+      },
+      nama_role: {
+        type: Sequelize.STRING(100),
+        allowNull: false,
+      },
+      deskripsi: {
+        type: Sequelize.TEXT,
+        allowNull: true,
+      },
+      permissions: {
+        type: Sequelize.JSONB,
+        allowNull: true,
+        defaultValue: [],
+      },
+      izin_akses: {
+        type: Sequelize.JSONB,
+        allowNull: true,
+        defaultValue: [],
+      },
+      created_at: {
+        type: Sequelize.DATE,
+        allowNull: false,
+        defaultValue: Sequelize.literal('CURRENT_TIMESTAMP'),
+      },
+      updated_at: {
+        type: Sequelize.DATE,
+        allowNull: false,
+        defaultValue: Sequelize.literal('CURRENT_TIMESTAMP'),
+      },
+      deleted_at: {
+        type: Sequelize.DATE,
+        allowNull: true,
+      },
+    });
+
+    await queryInterface.sequelize.query(
+      'CREATE UNIQUE INDEX uq_role_nama_role_active ON role (nama_role) WHERE deleted_at IS NULL;'
+    );
+
+    // 3. Unit (Singular, aligned with Aplikasi Laporan)
+    await queryInterface.createTable('unit', {
+      id_unit: {
+        type: Sequelize.STRING(20),
+        primaryKey: true,
+        allowNull: false,
+        defaultValue: Sequelize.literal("generate_prefixed_id('UNIT-', 'seq_unit_id')"),
       },
       workspace_id: {
         type: Sequelize.UUID,
         allowNull: false,
         references: {
-          model: 'workspaces',
+          model: 'workspace',
           key: 'id',
         },
         onUpdate: 'CASCADE',
         onDelete: 'RESTRICT',
       },
-      name: {
-        type: Sequelize.STRING(120),
-        allowNull: false,
-      },
-      code: {
+      nik_karyawan: {
         type: Sequelize.STRING(50),
-        allowNull: false,
-      },
-      description: {
-        type: Sequelize.TEXT,
         allowNull: true,
       },
-      head_user_id: {
-        type: Sequelize.UUID,
-        allowNull: true,
-      },
-      is_active: {
-        type: Sequelize.BOOLEAN,
+      nama_unit: {
+        type: Sequelize.STRING(150),
         allowNull: false,
-        defaultValue: true,
       },
       created_at: {
         type: Sequelize.DATE,
@@ -87,73 +139,52 @@ module.exports = {
         allowNull: false,
         defaultValue: Sequelize.literal('CURRENT_TIMESTAMP'),
       },
+      deleted_at: {
+        type: Sequelize.DATE,
+        allowNull: true,
+      },
     });
 
-    await queryInterface.addConstraint('units', {
-      fields: ['workspace_id', 'code'],
-      type: 'unique',
-      name: 'uq_units_workspace_code',
-    });
+    await queryInterface.sequelize.query(
+      'CREATE UNIQUE INDEX uq_unit_nama_unit_active ON unit (nama_unit) WHERE deleted_at IS NULL;'
+    );
 
+    // 4. Users (Aligned with Aplikasi Laporan)
     await queryInterface.createTable('users', {
-      id: {
-        type: Sequelize.UUID,
-        defaultValue: Sequelize.UUIDV4,
+      id_nik: {
+        type: Sequelize.STRING(50),
         primaryKey: true,
         allowNull: false,
       },
-      unit_id: {
-        type: Sequelize.UUID,
-        allowNull: true,
+      id_unit: {
+        type: Sequelize.STRING(20),
+        allowNull: false,
         references: {
-          model: 'units',
-          key: 'id',
+          model: 'unit',
+          key: 'id_unit',
         },
         onUpdate: 'CASCADE',
-        onDelete: 'SET NULL',
+        onDelete: 'RESTRICT',
       },
-      username: {
-        type: Sequelize.STRING(60),
+      id_role: {
+        type: Sequelize.STRING(20),
         allowNull: false,
-        unique: true,
+        references: {
+          model: 'role',
+          key: 'id_role',
+        },
+        onUpdate: 'CASCADE',
+        onDelete: 'RESTRICT',
       },
-      email: {
+      nama_karyawan: {
         type: Sequelize.STRING(150),
         allowNull: false,
-        unique: true,
       },
-      full_name: {
-        type: Sequelize.STRING(150),
-        allowNull: false,
-      },
-      password_hash: {
+      password: {
         type: Sequelize.STRING(255),
         allowNull: false,
       },
-      role: {
-        type: Sequelize.ENUM('ADMIN', 'KEPALA_UNIT', 'STAFF'),
-        allowNull: false,
-        defaultValue: 'STAFF',
-      },
-      position: {
-        type: Sequelize.STRING(120),
-        allowNull: true,
-      },
-      phone: {
-        type: Sequelize.STRING(30),
-        allowNull: true,
-      },
-      is_active: {
-        type: Sequelize.BOOLEAN,
-        allowNull: false,
-        defaultValue: true,
-      },
-      must_change_password: {
-        type: Sequelize.BOOLEAN,
-        allowNull: false,
-        defaultValue: false,
-      },
-      last_login_at: {
+      last_login: {
         type: Sequelize.DATE,
         allowNull: true,
       },
@@ -167,41 +198,68 @@ module.exports = {
         allowNull: false,
         defaultValue: Sequelize.literal('CURRENT_TIMESTAMP'),
       },
+      deleted_at: {
+        type: Sequelize.DATE,
+        allowNull: true,
+      },
     });
 
-    await queryInterface.addConstraint('units', {
-      fields: ['head_user_id'],
+    // Foreign key from unit.nik_karyawan to users.id_nik (Kepala Unit)
+    await queryInterface.addConstraint('unit', {
+      fields: ['nik_karyawan'],
       type: 'foreign key',
-      name: 'fk_units_head_user',
+      name: 'fk_unit_nik_karyawan',
       references: {
         table: 'users',
-        field: 'id',
+        field: 'id_nik',
       },
       onUpdate: 'CASCADE',
       onDelete: 'SET NULL',
     });
 
-    await queryInterface.createTable('refresh_tokens', {
-      id: {
+    await queryInterface.addIndex('users', ['id_unit'], {
+      name: 'idx_users_id_unit',
+    });
+    await queryInterface.addIndex('users', ['id_role'], {
+      name: 'idx_users_id_role',
+    });
+    await queryInterface.addIndex('users', ['deleted_at'], {
+      name: 'idx_users_deleted_at',
+    });
+
+    // 5. User Sessions (Refresh Tokens)
+    await queryInterface.createTable('user_sessions', {
+      id_session: {
         type: Sequelize.UUID,
         defaultValue: Sequelize.UUIDV4,
         primaryKey: true,
         allowNull: false,
       },
-      user_id: {
-        type: Sequelize.UUID,
+      id_nik: {
+        type: Sequelize.STRING(50),
         allowNull: false,
         references: {
           model: 'users',
-          key: 'id',
+          key: 'id_nik',
         },
         onUpdate: 'CASCADE',
         onDelete: 'CASCADE',
       },
       token_hash: {
-        type: Sequelize.STRING(128),
+        type: Sequelize.STRING(255),
         allowNull: false,
-        unique: true,
+      },
+      device_id: {
+        type: Sequelize.STRING(255),
+        allowNull: true,
+      },
+      user_agent: {
+        type: Sequelize.TEXT,
+        allowNull: true,
+      },
+      ip_address: {
+        type: Sequelize.STRING(45),
+        allowNull: true,
       },
       expires_at: {
         type: Sequelize.DATE,
@@ -215,12 +273,63 @@ module.exports = {
         type: Sequelize.UUID,
         allowNull: true,
       },
-      user_agent: {
+      created_at: {
+        type: Sequelize.DATE,
+        allowNull: false,
+        defaultValue: Sequelize.literal('CURRENT_TIMESTAMP'),
+      },
+      updated_at: {
+        type: Sequelize.DATE,
+        allowNull: false,
+        defaultValue: Sequelize.literal('CURRENT_TIMESTAMP'),
+      },
+    });
+
+    await queryInterface.addIndex('user_sessions', ['id_nik'], {
+      name: 'idx_user_sessions_id_nik',
+    });
+    await queryInterface.addIndex('user_sessions', ['expires_at'], {
+      name: 'idx_user_sessions_expires_at',
+    });
+
+    // 6. User FCM Tokens
+    await queryInterface.createTable('user_fcm_tokens', {
+      id_fcm: {
+        type: Sequelize.UUID,
+        defaultValue: Sequelize.UUIDV4,
+        primaryKey: true,
+        allowNull: false,
+      },
+      id_nik: {
+        type: Sequelize.STRING(50),
+        allowNull: false,
+        references: {
+          model: 'users',
+          key: 'id_nik',
+        },
+        onUpdate: 'CASCADE',
+        onDelete: 'CASCADE',
+      },
+      fcm_token: {
+        type: Sequelize.TEXT,
+        allowNull: false,
+        unique: true,
+      },
+      device_id: {
         type: Sequelize.STRING(255),
         allowNull: true,
       },
-      ip_address: {
-        type: Sequelize.STRING(64),
+      platform: {
+        type: Sequelize.STRING(30),
+        allowNull: true,
+      },
+      is_active: {
+        type: Sequelize.BOOLEAN,
+        allowNull: false,
+        defaultValue: true,
+      },
+      last_used_at: {
+        type: Sequelize.DATE,
         allowNull: true,
       },
       created_at: {
@@ -235,18 +344,21 @@ module.exports = {
       },
     });
 
-    await queryInterface.addIndex('units', ['workspace_id'], { name: 'idx_units_workspace_id' });
-    await queryInterface.addIndex('users', ['unit_id'], { name: 'idx_users_unit_id' });
-    await queryInterface.addIndex('users', ['role'], { name: 'idx_users_role' });
-    await queryInterface.addIndex('refresh_tokens', ['user_id'], { name: 'idx_refresh_tokens_user_id' });
+    await queryInterface.addIndex('user_fcm_tokens', ['id_nik'], {
+      name: 'idx_user_fcm_tokens_id_nik',
+    });
   },
 
   async down(queryInterface) {
-    await queryInterface.dropTable('refresh_tokens');
-    await queryInterface.removeConstraint('units', 'fk_units_head_user');
+    await queryInterface.dropTable('user_fcm_tokens');
+    await queryInterface.dropTable('user_sessions');
+    await queryInterface.removeConstraint('unit', 'fk_unit_nik_karyawan').catch(() => {});
     await queryInterface.dropTable('users');
-    await queryInterface.dropTable('units');
-    await queryInterface.dropTable('workspaces');
-    await queryInterface.sequelize.query('DROP TYPE IF EXISTS "enum_users_role";');
+    await queryInterface.dropTable('unit');
+    await queryInterface.dropTable('role');
+    await queryInterface.dropTable('workspace');
+    await queryInterface.sequelize.query('DROP FUNCTION IF EXISTS generate_prefixed_id(text, text);');
+    await queryInterface.sequelize.query('DROP SEQUENCE IF EXISTS seq_unit_id;');
+    await queryInterface.sequelize.query('DROP SEQUENCE IF EXISTS seq_role_id;');
   },
 };

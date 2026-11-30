@@ -1,61 +1,31 @@
 const { DataTypes } = require('sequelize');
-const { ROLE_LIST, ROLES } = require('../constants/roles');
 
 module.exports = (sequelize) => {
   const User = sequelize.define(
     'User',
     {
-      id: {
-        type: DataTypes.UUID,
-        defaultValue: DataTypes.UUIDV4,
+      id_nik: {
+        type: DataTypes.STRING(50),
         primaryKey: true,
-      },
-      unit_id: {
-        type: DataTypes.UUID,
-        allowNull: true,
-      },
-      username: {
-        type: DataTypes.STRING(60),
         allowNull: false,
-        unique: true,
       },
-      email: {
-        type: DataTypes.STRING(150),
+      id_unit: {
+        type: DataTypes.STRING(20),
         allowNull: false,
-        unique: true,
       },
-      full_name: {
+      id_role: {
+        type: DataTypes.STRING(20),
+        allowNull: false,
+      },
+      nama_karyawan: {
         type: DataTypes.STRING(150),
         allowNull: false,
       },
-      password_hash: {
+      password: {
         type: DataTypes.STRING(255),
         allowNull: false,
       },
-      role: {
-        type: DataTypes.ENUM(...ROLE_LIST),
-        allowNull: false,
-        defaultValue: ROLES.STAFF,
-      },
-      position: {
-        type: DataTypes.STRING(120),
-        allowNull: true,
-      },
-      phone: {
-        type: DataTypes.STRING(30),
-        allowNull: true,
-      },
-      is_active: {
-        type: DataTypes.BOOLEAN,
-        allowNull: false,
-        defaultValue: true,
-      },
-      must_change_password: {
-        type: DataTypes.BOOLEAN,
-        allowNull: false,
-        defaultValue: false,
-      },
-      last_login_at: {
+      last_login: {
         type: DataTypes.DATE,
         allowNull: true,
       },
@@ -63,12 +33,16 @@ module.exports = (sequelize) => {
     {
       tableName: 'users',
       underscored: true,
+      paranoid: true,
+      createdAt: 'created_at',
+      updatedAt: 'updated_at',
+      deletedAt: 'deleted_at',
       defaultScope: {
-        attributes: { exclude: ['password_hash'] },
+        attributes: { exclude: ['password'] },
       },
       scopes: {
         withPassword: {
-          attributes: { include: ['password_hash'] },
+          attributes: { include: ['password'] },
         },
       },
     }
@@ -76,7 +50,7 @@ module.exports = (sequelize) => {
 
   User.prototype.toSafeJSON = function toSafeJSON() {
     const plain = this.get({ plain: true });
-    delete plain.password_hash;
+    delete plain.password;
     return plain;
   };
 

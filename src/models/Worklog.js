@@ -1,5 +1,5 @@
 const { DataTypes } = require('sequelize');
-const { WORKLOG_APPROVAL_STATUS, WORKLOG_APPROVAL_STATUS_LIST } = require('../constants/statuses');
+const { WORKLOG_APPROVAL_STATUS } = require('../constants/statuses');
 
 module.exports = (sequelize) => {
   const Worklog = sequelize.define(
@@ -15,11 +15,11 @@ module.exports = (sequelize) => {
         allowNull: false,
       },
       user_id: {
-        type: DataTypes.UUID,
+        type: DataTypes.STRING(50),
         allowNull: false,
       },
       unit_id: {
-        type: DataTypes.UUID,
+        type: DataTypes.STRING(20),
         allowNull: false,
       },
       work_date: {
@@ -55,7 +55,7 @@ module.exports = (sequelize) => {
         allowNull: true,
       },
       approval_status: {
-        type: DataTypes.ENUM(...WORKLOG_APPROVAL_STATUS_LIST),
+        type: DataTypes.STRING(30),
         allowNull: false,
         defaultValue: WORKLOG_APPROVAL_STATUS.RECORDED,
       },
@@ -64,7 +64,7 @@ module.exports = (sequelize) => {
         allowNull: true,
       },
       reviewed_by: {
-        type: DataTypes.UUID,
+        type: DataTypes.STRING(50),
         allowNull: true,
       },
       reviewed_at: {
@@ -73,8 +73,12 @@ module.exports = (sequelize) => {
       },
     },
     {
-      tableName: 'worklogs',
+      tableName: 'worklog',
       underscored: true,
+      paranoid: true,
+      createdAt: 'created_at',
+      updatedAt: 'updated_at',
+      deletedAt: 'deleted_at',
     }
   );
 

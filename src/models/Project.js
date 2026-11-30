@@ -1,10 +1,4 @@
 const { DataTypes } = require('sequelize');
-const {
-  PROJECT_STATUS,
-  PROJECT_STATUS_LIST,
-  WORK_MODE,
-  WORK_MODE_LIST,
-} = require('../constants/statuses');
 
 module.exports = (sequelize) => {
   const Project = sequelize.define(
@@ -16,7 +10,7 @@ module.exports = (sequelize) => {
         primaryKey: true,
       },
       unit_id: {
-        type: DataTypes.UUID,
+        type: DataTypes.STRING(20),
         allowNull: false,
       },
       name: {
@@ -32,35 +26,45 @@ module.exports = (sequelize) => {
         allowNull: true,
       },
       project_type: {
-        type: DataTypes.ENUM(...WORK_MODE_LIST),
+        type: DataTypes.STRING(50),
         allowNull: false,
-        defaultValue: WORK_MODE.PROJECT,
+        defaultValue: 'STANDARD',
       },
-      target: {
-        type: DataTypes.TEXT,
-        allowNull: true,
+      status: {
+        type: DataTypes.STRING(50),
+        allowNull: false,
+        defaultValue: 'PLANNING',
       },
       start_date: {
         type: DataTypes.DATEONLY,
         allowNull: true,
       },
-      deadline: {
+      end_date: {
         type: DataTypes.DATEONLY,
         allowNull: true,
       },
-      status: {
-        type: DataTypes.ENUM(...PROJECT_STATUS_LIST),
+      target_completion_percent: {
+        type: DataTypes.INTEGER,
         allowNull: false,
-        defaultValue: PROJECT_STATUS.ACTIVE,
+        defaultValue: 100,
+      },
+      current_progress_percent: {
+        type: DataTypes.INTEGER,
+        allowNull: false,
+        defaultValue: 0,
       },
       created_by: {
-        type: DataTypes.UUID,
+        type: DataTypes.STRING(50),
         allowNull: false,
       },
     },
     {
-      tableName: 'projects',
+      tableName: 'project',
       underscored: true,
+      paranoid: true,
+      createdAt: 'created_at',
+      updatedAt: 'updated_at',
+      deletedAt: 'deleted_at',
     }
   );
 

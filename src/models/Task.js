@@ -1,11 +1,8 @@
 const { DataTypes } = require('sequelize');
 const {
   TASK_STATUS,
-  TASK_STATUS_LIST,
   WORK_MODE,
-  WORK_MODE_LIST,
   PRIORITY,
-  PRIORITY_LIST,
 } = require('../constants/statuses');
 
 module.exports = (sequelize) => {
@@ -19,22 +16,27 @@ module.exports = (sequelize) => {
       },
       project_id: {
         type: DataTypes.UUID,
-        allowNull: false,
+        allowNull: true,
       },
       unit_id: {
-        type: DataTypes.UUID,
+        type: DataTypes.STRING(20),
         allowNull: false,
+      },
+      id_prioritas: {
+        type: DataTypes.STRING(20),
+        allowNull: false,
+        defaultValue: 'P-03',
       },
       template_id: {
         type: DataTypes.UUID,
         allowNull: true,
       },
       assignee_id: {
-        type: DataTypes.UUID,
+        type: DataTypes.STRING(50),
         allowNull: true,
       },
       created_by: {
-        type: DataTypes.UUID,
+        type: DataTypes.STRING(50),
         allowNull: false,
       },
       title: {
@@ -54,17 +56,17 @@ module.exports = (sequelize) => {
         allowNull: true,
       },
       work_mode: {
-        type: DataTypes.ENUM(...WORK_MODE_LIST),
+        type: DataTypes.STRING(30),
         allowNull: false,
         defaultValue: WORK_MODE.PROJECT,
       },
       priority: {
-        type: DataTypes.ENUM(...PRIORITY_LIST),
+        type: DataTypes.STRING(30),
         allowNull: false,
         defaultValue: PRIORITY.MEDIUM,
       },
       status: {
-        type: DataTypes.ENUM(...TASK_STATUS_LIST),
+        type: DataTypes.STRING(30),
         allowNull: false,
         defaultValue: TASK_STATUS.DRAFT,
       },
@@ -79,31 +81,33 @@ module.exports = (sequelize) => {
       },
       estimated_minutes: {
         type: DataTypes.INTEGER,
-        allowNull: true,
+        allowNull: false,
+        defaultValue: 0,
+      },
+      actual_duration_minutes: {
+        type: DataTypes.INTEGER,
+        allowNull: false,
+        defaultValue: 0,
       },
       actual_minutes: {
         type: DataTypes.INTEGER,
         allowNull: false,
         defaultValue: 0,
       },
-      start_date: {
-        type: DataTypes.DATEONLY,
-        allowNull: true,
-      },
       deadline: {
-        type: DataTypes.DATEONLY,
+        type: DataTypes.DATE,
         allowNull: true,
       },
-      submitted_at: {
-        type: DataTypes.DATE,
+      approved_by: {
+        type: DataTypes.STRING(50),
         allowNull: true,
       },
       approved_at: {
         type: DataTypes.DATE,
         allowNull: true,
       },
-      approved_by: {
-        type: DataTypes.UUID,
+      approval_notes: {
+        type: DataTypes.TEXT,
         allowNull: true,
       },
       revision_count: {
@@ -115,14 +119,14 @@ module.exports = (sequelize) => {
         type: DataTypes.TEXT,
         allowNull: true,
       },
-      reminder_note: {
-        type: DataTypes.TEXT,
-        allowNull: true,
-      },
     },
     {
-      tableName: 'tasks',
+      tableName: 'task',
       underscored: true,
+      paranoid: true,
+      createdAt: 'created_at',
+      updatedAt: 'updated_at',
+      deletedAt: 'deleted_at',
     }
   );
 

@@ -25,14 +25,14 @@ module.exports = (sequelize) => {
       sort_order: {
         type: DataTypes.INTEGER,
         allowNull: false,
-        defaultValue: 0,
+        defaultValue: 1,
       },
       created_by: {
-        type: DataTypes.UUID,
+        type: DataTypes.STRING(50),
         allowNull: false,
       },
       completed_by: {
-        type: DataTypes.UUID,
+        type: DataTypes.STRING(50),
         allowNull: true,
       },
       completed_at: {
@@ -41,8 +41,10 @@ module.exports = (sequelize) => {
       },
     },
     {
-      tableName: 'subtasks',
+      tableName: 'subtask',
       underscored: true,
+      createdAt: 'created_at',
+      updatedAt: 'updated_at',
     }
   );
 

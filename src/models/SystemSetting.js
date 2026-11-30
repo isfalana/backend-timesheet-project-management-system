@@ -5,7 +5,7 @@ module.exports = (sequelize) => {
     'SystemSetting',
     {
       key: {
-        type: DataTypes.STRING(100),
+        type: DataTypes.STRING(80),
         primaryKey: true,
       },
       value: {
@@ -17,13 +17,15 @@ module.exports = (sequelize) => {
         allowNull: true,
       },
       updated_by: {
-        type: DataTypes.UUID,
+        type: DataTypes.STRING(50),
         allowNull: true,
       },
     },
     {
       tableName: 'system_settings',
       underscored: true,
+      createdAt: 'created_at',
+      updatedAt: 'updated_at',
     }
   );
 

@@ -111,30 +111,31 @@ Health check: `GET http://localhost:3001/api/v1/health`
 
 ## Akun Seed Awal
 
-Semua akun seed menggunakan kata sandi default: `Permata123!`
+Semua akun seed menggunakan kata sandi default: `Permata123!` (login menggunakan `id_nik`)
 
-| Username | Role | Unit |
-|---|---|---|
-| `admin` | `ADMIN` | Global |
-| `kepala_it` | `KEPALA_UNIT` | IT (`Teknologi Informasi`) |
-| `staff_it_1` | `STAFF` | IT (`Teknologi Informasi`) |
-| `staff_it_2` | `STAFF` | IT (`Teknologi Informasi`) |
-| `kepala_rm` | `KEPALA_UNIT` | RM (`Rekam Medis`) |
-| `staff_rm_1` | `STAFF` | RM (`Rekam Medis`) |
-| `kepala_pusdata` | `KEPALA_UNIT` | PUSDATA (`Pusdata`) |
+| id_nik | Role (`id_role`) | Unit (`id_unit`) | Nama Karyawan |
+|---|---|---|---|
+| `100001` | `ADMIN` (`ROLE-001`) | `UNIT-001` (Teknologi Informasi, akses global) | Administrator Sistem |
+| `100002` | `KEPALA_UNIT` (`ROLE-002`) | `UNIT-001` (Teknologi Informasi) | Kepala Unit IT |
+| `100003` | `STAFF` (`ROLE-003`) | `UNIT-001` (Teknologi Informasi) | Raka Pratama |
+| `100004` | `STAFF` (`ROLE-003`) | `UNIT-001` (Teknologi Informasi) | Sinta Dewi |
+| `100005` | `KEPALA_UNIT` (`ROLE-002`) | `UNIT-002` (Rekam Medis) | Kepala Unit Rekam Medis |
+| `100006` | `STAFF` (`ROLE-003`) | `UNIT-002` (Rekam Medis) | Budi Santoso |
+| `100007` | `KEPALA_UNIT` (`ROLE-002`) | `UNIT-003` (Pusdata) | Kepala Unit Pusdata |
 
 ## Ringkasan Endpoint API (`/api/v1`)
 
 - **Auth & Profile**:
-  - `POST /auth/login`
+  - `POST /auth/login` (menggunakan `id_nik` dan `password`)
   - `POST /auth/refresh`
   - `POST /auth/logout`
   - `POST /auth/logout-all`
   - `GET /auth/me`, `PATCH /auth/me`, `POST /auth/change-password`
-- **Organisasi (Workspace, Unit, User)**:
+- **Organisasi (Workspace, Role, Unit, Karyawan)**:
   - `GET/POST/PATCH /workspaces`
-  - `GET/POST/PATCH /units`, `PATCH /units/:id/head`, `POST /units/:id/members`
-  - `GET/POST/PATCH /users`, `POST /users/:id/reset-password`, `GET /users/:id/activity`
+  - `GET/POST/PATCH/DELETE /roles` (`id_role` auto-increment `ROLE-001`, `izin_akses` JSONB array, soft delete)
+  - `GET/POST/PATCH /units` (`id_unit` auto-increment `UNIT-001`, `nik_karyawan` kepala unit), `PATCH /units/:id/head`, `POST /units/:id/members`
+  - `GET/POST/PATCH /users` (`id_nik` manual input, `id_unit`, `id_role`, soft delete `deleted_at`), `POST /users/:id/reset-password`, `GET /users/:id/activity`
 - **Template Aktivitas Rutin**:
   - `GET/POST/PATCH/DELETE /templates`
   - `POST /templates/:id/create-task`

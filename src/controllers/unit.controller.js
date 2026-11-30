@@ -13,7 +13,7 @@ const getUnitById = asyncHandler(async (req, res) => {
 });
 
 const createUnit = asyncHandler(async (req, res) => {
-  const unit = await unitService.createUnit(req.body, req.user.id, req.ip);
+  const unit = await unitService.createUnit(req.body, req.user.id_nik, req.ip);
   return sendSuccess(res, {
     statusCode: 201,
     message: 'Unit kerja berhasil dibuat',
@@ -22,7 +22,7 @@ const createUnit = asyncHandler(async (req, res) => {
 });
 
 const updateUnit = asyncHandler(async (req, res) => {
-  const unit = await unitService.updateUnit(req.params.id, req.body, req.user.id, req.ip);
+  const unit = await unitService.updateUnit(req.params.id, req.body, req.user.id_nik, req.ip);
   return sendSuccess(res, {
     message: 'Unit kerja berhasil diperbarui',
     data: unit,
@@ -30,7 +30,7 @@ const updateUnit = asyncHandler(async (req, res) => {
 });
 
 const assignHead = asyncHandler(async (req, res) => {
-  const unit = await unitService.assignUnitHead(req.params.id, req.body.head_user_id, req.user.id, req.ip);
+  const unit = await unitService.assignUnitHead(req.params.id, req.body.nik_karyawan, req.user.id_nik, req.ip);
   return sendSuccess(res, {
     message: 'Kepala unit berhasil ditetapkan',
     data: unit,
@@ -38,7 +38,7 @@ const assignHead = asyncHandler(async (req, res) => {
 });
 
 const assignMembers = asyncHandler(async (req, res) => {
-  const unit = await unitService.assignMembers(req.params.id, req.body.user_ids, req.user.id, req.ip);
+  const unit = await unitService.assignMembers(req.params.id, req.body.user_ids, req.user.id_nik, req.ip);
   return sendSuccess(res, {
     message: 'Anggota unit berhasil diperbarui',
     data: unit,

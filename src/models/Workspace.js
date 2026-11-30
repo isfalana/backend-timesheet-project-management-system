@@ -29,8 +29,10 @@ module.exports = (sequelize) => {
       },
     },
     {
-      tableName: 'workspaces',
+      tableName: 'workspace',
       underscored: true,
+      createdAt: 'created_at',
+      updatedAt: 'updated_at',
     }
   );
 

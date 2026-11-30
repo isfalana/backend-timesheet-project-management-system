@@ -11,7 +11,7 @@ const updateWorkHoursPolicy = asyncHandler(async (req, res) => {
   const updated = await settingService.updateSetting(
     'work_hours_policy',
     req.body,
-    req.user.id,
+    req.user.id_nik,
     'Kebijakan validasi jam kerja harian',
     req.ip
   );
@@ -30,13 +30,7 @@ const updateRolePermissions = asyncHandler(async (req, res) => {
     ...current,
     ...req.body,
   };
-  const updated = await settingService.updateSetting(
-    'role_permissions',
-    merged,
-    req.user.id,
-    'Matriks hak akses per role',
-    req.ip
-  );
+  const updated = await settingService.syncRolePermissions(merged, req.user.id_nik, req.ip);
   return sendSuccess(res, {
     message: 'Konfigurasi role dan akses berhasil diperbarui',
     data: updated,

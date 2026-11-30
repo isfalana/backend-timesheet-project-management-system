@@ -1,6 +1,6 @@
 const { Op } = require('sequelize');
-const { sequelize, ActivityTemplate, Unit, User, Project, Task, ProgressHistory } = require('../models');
-const { ROLES } = require('../constants/roles');
+const { sequelize, ActivityTemplate, Unit, User, Role, Project, Task, ProgressHistory } = require('../models');
+const { ROLES, getRoleName } = require('../constants/roles');
 const { TASK_STATUS, WORK_MODE } = require('../constants/statuses');
 const ApiError = require('../utils/ApiError');
 const { resolveUnitScope } = require('../middleware/authorize');
@@ -11,12 +11,13 @@ const TEMPLATE_INCLUDE = [
   {
     model: Unit,
     as: 'unit',
-    attributes: ['id', 'name', 'code'],
+    attributes: ['id_unit', 'nama_unit'],
   },
   {
     model: User,
     as: 'creator',
-    attributes: ['id', 'username', 'full_name', 'role'],
+    attributes: ['id_nik', 'nama_karyawan', 'id_role'],
+    include: [{ model: Role, as: 'role', attributes: ['id_role', 'nama_role'] }],
   },
 ];
 
@@ -27,10 +28,11 @@ const listTemplates = async (query, actor) => {
     'name'
   );
 
+  const actorRole = getRoleName(actor);
   const includeGlobal = query.include_global !== false;
   const where = {};
 
-  if (actor.role === ROLES.ADMIN) {
+  if (actorRole === ROLES.ADMIN) {
     if (query.unit_id) {
       where[Op.or] = includeGlobal
         ? [{ unit_id: query.unit_id }, { unit_id: null }]
@@ -44,7 +46,7 @@ const listTemplates = async (query, actor) => {
     where.is_active = true;
   }
 
-  if (query.is_active !== undefined && actor.role === ROLES.ADMIN) {
+  if (query.is_active !== undefined && actorRole === ROLES.ADMIN) {
     where.is_active = query.is_active;
   }
   if (query.frequency) where.frequency = query.frequency;
@@ -72,23 +74,24 @@ const getTemplateById = async (id, actor) => {
   if (!template) {
     throw ApiError.notFound('Template aktivitas tidak ditemukan');
   }
-  if (actor.role !== ROLES.ADMIN && template.unit_id !== null && template.unit_id !== actor.unit_id) {
+  if (getRoleName(actor) !== ROLES.ADMIN && template.unit_id !== null && template.unit_id !== actor.id_unit) {
     throw ApiError.forbidden('Template aktivitas ini milik unit lain');
   }
   return template;
 };
 
 const createTemplate = async (payload, actor, ipAddress = null) => {
+  const actorRole = getRoleName(actor);
   let targetUnitId = payload.unit_id ?? null;
 
-  if (actor.role === ROLES.KEPALA_UNIT) {
-    if (!actor.unit_id) {
+  if (actorRole === ROLES.KEPALA_UNIT) {
+    if (!actor.id_unit) {
       throw ApiError.forbidden('Akun Kepala Unit belum terikat unit kerja');
     }
-    if (payload.unit_id && payload.unit_id !== actor.unit_id) {
+    if (payload.unit_id && payload.unit_id !== actor.id_unit) {
       throw ApiError.forbidden('Kepala Unit hanya dapat membuat template untuk unitnya sendiri');
     }
-    targetUnitId = actor.unit_id;
+    targetUnitId = actor.id_unit;
   } else if (targetUnitId) {
     const unit = await Unit.findByPk(targetUnitId);
     if (!unit) throw ApiError.notFound('Unit kerja tidak ditemukan');
@@ -102,11 +105,11 @@ const createTemplate = async (payload, actor, ipAddress = null) => {
     default_duration_minutes: payload.default_duration_minutes,
     frequency: payload.frequency,
     is_active: payload.is_active !== undefined ? payload.is_active : true,
-    created_by: actor.id,
+    created_by: actor.id_nik,
   });
 
   await recordActivity({
-    userId: actor.id,
+    userId: actor.id_nik,
     action: 'TEMPLATE_CREATED',
     entityType: 'activity_template',
     entityId: template.id,
@@ -123,11 +126,11 @@ const updateTemplate = async (id, payload, actor, ipAddress = null) => {
     throw ApiError.notFound('Template aktivitas tidak ditemukan');
   }
 
-  if (actor.role === ROLES.KEPALA_UNIT) {
-    if (template.unit_id !== actor.unit_id) {
+  if (getRoleName(actor) === ROLES.KEPALA_UNIT) {
+    if (template.unit_id !== actor.id_unit) {
       throw ApiError.forbidden('Anda hanya dapat mengubah template milik unit Anda');
     }
-    if (payload.unit_id !== undefined && payload.unit_id !== actor.unit_id) {
+    if (payload.unit_id !== undefined && payload.unit_id !== actor.id_unit) {
       throw ApiError.forbidden('Kepala Unit tidak dapat memindahkan template ke unit lain atau global');
     }
   } else if (payload.unit_id) {
@@ -138,7 +141,7 @@ const updateTemplate = async (id, payload, actor, ipAddress = null) => {
   await template.update(payload);
 
   await recordActivity({
-    userId: actor.id,
+    userId: actor.id_nik,
     action: 'TEMPLATE_UPDATED',
     entityType: 'activity_template',
     entityId: template.id,
@@ -154,12 +157,12 @@ const deleteTemplate = async (id, actor, ipAddress = null) => {
   if (!template) {
     throw ApiError.notFound('Template aktivitas tidak ditemukan');
   }
-  if (actor.role === ROLES.KEPALA_UNIT && template.unit_id !== actor.unit_id) {
+  if (getRoleName(actor) === ROLES.KEPALA_UNIT && template.unit_id !== actor.id_unit) {
     throw ApiError.forbidden('Anda hanya dapat menghapus template milik unit Anda');
   }
   await template.destroy();
   await recordActivity({
-    userId: actor.id,
+    userId: actor.id_nik,
     action: 'TEMPLATE_DELETED',
     entityType: 'activity_template',
     entityId: id,
@@ -168,12 +171,13 @@ const deleteTemplate = async (id, actor, ipAddress = null) => {
 };
 
 const createTaskFromTemplate = async (templateId, payload, actor, ipAddress = null) => {
+  const actorRole = getRoleName(actor);
   return sequelize.transaction(async (t) => {
     const template = await ActivityTemplate.findByPk(templateId, { transaction: t });
     if (!template || !template.is_active) {
       throw ApiError.notFound('Template aktivitas tidak ditemukan atau nonaktif');
     }
-    if (actor.role !== ROLES.ADMIN && template.unit_id !== null && template.unit_id !== actor.unit_id) {
+    if (actorRole !== ROLES.ADMIN && template.unit_id !== null && template.unit_id !== actor.id_unit) {
       throw ApiError.forbidden('Anda tidak memiliki akses menggunakan template unit lain');
     }
 
@@ -181,20 +185,23 @@ const createTaskFromTemplate = async (templateId, payload, actor, ipAddress = nu
     if (!project) {
       throw ApiError.notFound('Project tidak ditemukan');
     }
-    if (actor.role !== ROLES.ADMIN && project.unit_id !== actor.unit_id) {
+    if (actorRole !== ROLES.ADMIN && project.unit_id !== actor.id_unit) {
       throw ApiError.forbidden('Anda tidak memiliki akses membuat task di unit lain');
     }
     if (template.unit_id !== null && template.unit_id !== project.unit_id) {
       throw ApiError.badRequest('Template unit tidak cocok dengan unit project tujuan');
     }
 
-    let assigneeId = actor.role === ROLES.STAFF ? actor.id : payload.assignee_id || actor.id;
+    const assigneeId = actorRole === ROLES.STAFF ? actor.id_nik : payload.assignee_id || actor.id_nik;
     if (assigneeId) {
-      const assignee = await User.findByPk(assigneeId, { transaction: t });
-      if (!assignee || !assignee.is_active) {
+      const assignee = await User.findByPk(assigneeId, {
+        include: [{ model: Role, as: 'role' }],
+        transaction: t,
+      });
+      if (!assignee) {
         throw ApiError.badRequest('Penanggung jawab tidak ditemukan atau nonaktif');
       }
-      if (assignee.unit_id !== project.unit_id && assignee.role !== ROLES.ADMIN) {
+      if (assignee.id_unit !== project.unit_id && getRoleName(assignee) !== ROLES.ADMIN) {
         throw ApiError.badRequest('Penanggung jawab harus berada pada unit kerja yang sama dengan project');
       }
     }
@@ -205,7 +212,7 @@ const createTaskFromTemplate = async (templateId, payload, actor, ipAddress = nu
         unit_id: project.unit_id,
         template_id: template.id,
         assignee_id: assigneeId,
-        created_by: actor.id,
+        created_by: actor.id_nik,
         title: payload.title || template.name,
         description: template.description,
         target: template.default_target,
@@ -223,7 +230,7 @@ const createTaskFromTemplate = async (templateId, payload, actor, ipAddress = nu
     await ProgressHistory.create(
       {
         task_id: task.id,
-        actor_id: actor.id,
+        actor_id: actor.id_nik,
         previous_status: null,
         new_status: task.status,
         previous_progress: null,
@@ -234,7 +241,7 @@ const createTaskFromTemplate = async (templateId, payload, actor, ipAddress = nu
     );
 
     await recordActivity({
-      userId: actor.id,
+      userId: actor.id_nik,
       action: 'TASK_CREATED_FROM_TEMPLATE',
       entityType: 'task',
       entityId: task.id,

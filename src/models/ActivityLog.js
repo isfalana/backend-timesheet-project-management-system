@@ -10,11 +10,11 @@ module.exports = (sequelize) => {
         primaryKey: true,
       },
       user_id: {
-        type: DataTypes.UUID,
+        type: DataTypes.STRING(50),
         allowNull: true,
       },
       action: {
-        type: DataTypes.STRING(100),
+        type: DataTypes.STRING(80),
         allowNull: false,
       },
       entity_type: {
@@ -22,21 +22,26 @@ module.exports = (sequelize) => {
         allowNull: false,
       },
       entity_id: {
-        type: DataTypes.UUID,
+        type: DataTypes.STRING(64),
         allowNull: true,
       },
-      metadata: {
+      details: {
         type: DataTypes.JSONB,
         allowNull: true,
       },
       ip_address: {
-        type: DataTypes.STRING(64),
+        type: DataTypes.STRING(45),
+        allowNull: true,
+      },
+      user_agent: {
+        type: DataTypes.TEXT,
         allowNull: true,
       },
     },
     {
       tableName: 'activity_logs',
       underscored: true,
+      createdAt: 'created_at',
       updatedAt: false,
     }
   );

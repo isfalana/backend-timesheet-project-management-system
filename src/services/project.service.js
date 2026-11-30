@@ -1,6 +1,6 @@
 const { Op } = require('sequelize');
-const { sequelize, Project, Unit, User, Task } = require('../models');
-const { ROLES } = require('../constants/roles');
+const { sequelize, Project, Unit, User, Role, Task } = require('../models');
+const { ROLES, getRoleName } = require('../constants/roles');
 const { TASK_STATUS } = require('../constants/statuses');
 const ApiError = require('../utils/ApiError');
 const { resolveUnitScope } = require('../middleware/authorize');
@@ -12,12 +12,13 @@ const PROJECT_INCLUDE = [
   {
     model: Unit,
     as: 'unit',
-    attributes: ['id', 'name', 'code'],
+    attributes: ['id_unit', 'nama_unit'],
   },
   {
     model: User,
     as: 'creator',
-    attributes: ['id', 'username', 'full_name', 'role'],
+    attributes: ['id_nik', 'nama_karyawan', 'id_role'],
+    include: [{ model: Role, as: 'role', attributes: ['id_role', 'nama_role'] }],
   },
 ];
 
@@ -132,7 +133,7 @@ const getProjectById = async (id, actor) => {
           {
             model: User,
             as: 'assignee',
-            attributes: ['id', 'username', 'full_name'],
+            attributes: ['id_nik', 'nama_karyawan'],
           },
         ],
       },
@@ -143,7 +144,7 @@ const getProjectById = async (id, actor) => {
     throw ApiError.notFound('Project tidak ditemukan');
   }
 
-  if (actor.role !== ROLES.ADMIN && project.unit_id !== actor.unit_id) {
+  if (getRoleName(actor) !== ROLES.ADMIN && project.unit_id !== actor.id_unit) {
     throw ApiError.forbidden('Anda tidak memiliki akses melihat project unit lain');
   }
 
@@ -151,13 +152,17 @@ const getProjectById = async (id, actor) => {
 };
 
 const createProject = async (payload, actor, ipAddress = null) => {
-  const unitId = actor.role === ROLES.ADMIN ? payload.unit_id || actor.unit_id : resolveUnitScope(actor, payload.unit_id);
+  const unitId =
+    getRoleName(actor) === ROLES.ADMIN
+      ? payload.unit_id || actor.id_unit
+      : resolveUnitScope(actor, payload.unit_id);
+
   if (!unitId) {
     throw ApiError.badRequest('unit_id wajib diisi untuk membuat project');
   }
 
   const unit = await Unit.findByPk(unitId);
-  if (!unit || !unit.is_active) {
+  if (!unit) {
     throw ApiError.badRequest('Unit kerja tidak ditemukan atau nonaktif');
   }
 
@@ -175,11 +180,11 @@ const createProject = async (payload, actor, ipAddress = null) => {
     start_date: payload.start_date || null,
     deadline: payload.deadline || null,
     status: payload.status,
-    created_by: actor.id,
+    created_by: actor.id_nik,
   });
 
   await recordActivity({
-    userId: actor.id,
+    userId: actor.id_nik,
     action: 'PROJECT_CREATED',
     entityType: 'project',
     entityId: project.id,
@@ -196,7 +201,7 @@ const updateProject = async (id, payload, actor, ipAddress = null) => {
     throw ApiError.notFound('Project tidak ditemukan');
   }
 
-  if (actor.role !== ROLES.ADMIN && project.unit_id !== actor.unit_id) {
+  if (getRoleName(actor) !== ROLES.ADMIN && project.unit_id !== actor.id_unit) {
     throw ApiError.forbidden('Anda hanya dapat mengubah project di unit Anda');
   }
 
@@ -209,7 +214,7 @@ const updateProject = async (id, payload, actor, ipAddress = null) => {
   await project.update(payload);
 
   await recordActivity({
-    userId: actor.id,
+    userId: actor.id_nik,
     action: 'PROJECT_UPDATED',
     entityType: 'project',
     entityId: project.id,
@@ -226,14 +231,14 @@ const deleteProject = async (id, actor, ipAddress = null) => {
     throw ApiError.notFound('Project tidak ditemukan');
   }
 
-  if (actor.role !== ROLES.ADMIN && project.unit_id !== actor.unit_id) {
+  if (getRoleName(actor) !== ROLES.ADMIN && project.unit_id !== actor.id_unit) {
     throw ApiError.forbidden('Anda hanya dapat menghapus project di unit Anda');
   }
 
   await project.destroy();
 
   await recordActivity({
-    userId: actor.id,
+    userId: actor.id_nik,
     action: 'PROJECT_DELETED',
     entityType: 'project',
     entityId: id,

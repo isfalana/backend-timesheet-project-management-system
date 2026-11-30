@@ -1,5 +1,4 @@
 const { DataTypes } = require('sequelize');
-const { TEMPLATE_FREQUENCY_LIST, TEMPLATE_FREQUENCY } = require('../constants/statuses');
 
 module.exports = (sequelize) => {
   const ActivityTemplate = sequelize.define(
@@ -11,7 +10,7 @@ module.exports = (sequelize) => {
         primaryKey: true,
       },
       unit_id: {
-        type: DataTypes.UUID,
+        type: DataTypes.STRING(20),
         allowNull: true,
       },
       name: {
@@ -32,9 +31,9 @@ module.exports = (sequelize) => {
         defaultValue: 60,
       },
       frequency: {
-        type: DataTypes.ENUM(...TEMPLATE_FREQUENCY_LIST),
+        type: DataTypes.STRING(20),
         allowNull: false,
-        defaultValue: TEMPLATE_FREQUENCY.DAILY,
+        defaultValue: 'DAILY',
       },
       is_active: {
         type: DataTypes.BOOLEAN,
@@ -42,13 +41,17 @@ module.exports = (sequelize) => {
         defaultValue: true,
       },
       created_by: {
-        type: DataTypes.UUID,
+        type: DataTypes.STRING(50),
         allowNull: false,
       },
     },
     {
-      tableName: 'activity_templates',
+      tableName: 'template_kegiatan',
       underscored: true,
+      paranoid: true,
+      createdAt: 'created_at',
+      updatedAt: 'updated_at',
+      deletedAt: 'deleted_at',
     }
   );
 

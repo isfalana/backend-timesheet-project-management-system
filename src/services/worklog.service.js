@@ -1,6 +1,6 @@
 const { Op } = require('sequelize');
 const { sequelize, Worklog, Task, Project, Unit, User, ProgressHistory } = require('../models');
-const { ROLES } = require('../constants/roles');
+const { ROLES, getRoleName } = require('../constants/roles');
 const { TASK_STATUS, WORKLOG_APPROVAL_STATUS } = require('../constants/statuses');
 const ApiError = require('../utils/ApiError');
 const { resolveUnitScope } = require('../middleware/authorize');
@@ -16,9 +16,9 @@ const WORKLOG_INCLUDE = [
     attributes: ['id', 'title', 'status', 'work_mode', 'progress_percent', 'estimated_minutes', 'actual_minutes', 'deadline'],
     include: [{ model: Project, as: 'project', attributes: ['id', 'name', 'code'] }],
   },
-  { model: User, as: 'user', attributes: ['id', 'username', 'full_name', 'position'] },
-  { model: Unit, as: 'unit', attributes: ['id', 'name', 'code'] },
-  { model: User, as: 'reviewer', attributes: ['id', 'username', 'full_name'] },
+  { model: User, as: 'user', attributes: ['id_nik', 'nama_karyawan', 'id_role'] },
+  { model: Unit, as: 'unit', attributes: ['id_unit', 'nama_unit'] },
+  { model: User, as: 'reviewer', attributes: ['id_nik', 'nama_karyawan'] },
 ];
 
 const recalculateTaskActualMinutes = async (taskId, transaction) => {
@@ -29,7 +29,10 @@ const recalculateTaskActualMinutes = async (taskId, transaction) => {
     transaction,
   });
   const totalMinutes = Number(result?.total || 0);
-  await Task.update({ actual_minutes: totalMinutes }, { where: { id: taskId }, transaction });
+  await Task.update(
+    { actual_minutes: totalMinutes, actual_duration_minutes: totalMinutes },
+    { where: { id: taskId }, transaction }
+  );
   return totalMinutes;
 };
 
@@ -97,11 +100,11 @@ const listWorklogs = async (query, actor) => {
   if (query.task_id) where.task_id = query.task_id;
   if (query.approval_status) where.approval_status = query.approval_status;
 
-  if (actor.role === ROLES.STAFF) {
-    where.user_id = actor.id;
+  if (getRoleName(actor) === ROLES.STAFF) {
+    where.user_id = actor.id_nik;
   } else {
     if (query.user_id) where.user_id = query.user_id;
-    if (query.only_mine) where.user_id = actor.id;
+    if (query.only_mine) where.user_id = actor.id_nik;
   }
 
   if (query.start_date || query.end_date) {
@@ -147,10 +150,11 @@ const getWorklogById = async (id, actor) => {
     throw ApiError.notFound('Worklog tidak ditemukan');
   }
 
-  if (actor.role === ROLES.KEPALA_UNIT && worklog.unit_id !== actor.unit_id) {
+  const actorRole = getRoleName(actor);
+  if (actorRole === ROLES.KEPALA_UNIT && worklog.unit_id !== actor.id_unit) {
     throw ApiError.forbidden('Anda tidak dapat melihat worklog unit lain');
   }
-  if (actor.role === ROLES.STAFF && worklog.user_id !== actor.id) {
+  if (actorRole === ROLES.STAFF && worklog.user_id !== actor.id_nik) {
     throw ApiError.forbidden('Anda hanya dapat melihat worklog milik Anda sendiri');
   }
 
@@ -158,17 +162,18 @@ const getWorklogById = async (id, actor) => {
 };
 
 const createWorklog = async (payload, actor, ipAddress = null) => {
+  const actorRole = getRoleName(actor);
   return sequelize.transaction(async (t) => {
     const task = await Task.findByPk(payload.task_id, { transaction: t, lock: t.LOCK.UPDATE });
     if (!task) {
       throw ApiError.notFound('Task tidak ditemukan');
     }
 
-    if (actor.role !== ROLES.ADMIN && task.unit_id !== actor.unit_id) {
+    if (actorRole !== ROLES.ADMIN && task.unit_id !== actor.id_unit) {
       throw ApiError.forbidden('Anda tidak dapat mencatat worklog pada task unit lain');
     }
 
-    if (actor.role === ROLES.STAFF && task.assignee_id !== actor.id && task.created_by !== actor.id) {
+    if (actorRole === ROLES.STAFF && task.assignee_id !== actor.id_nik && task.created_by !== actor.id_nik) {
       throw ApiError.forbidden('Anda hanya dapat mencatat worklog pada task yang ditugaskan kepada Anda');
     }
 
@@ -177,7 +182,7 @@ const createWorklog = async (payload, actor, ipAddress = null) => {
     }
 
     const dailyValidation = await validateDailyWorkHours({
-      userId: actor.id,
+      userId: actor.id_nik,
       workDate: payload.work_date,
       durationMinutes: payload.duration_minutes,
       transaction: t,
@@ -186,7 +191,7 @@ const createWorklog = async (payload, actor, ipAddress = null) => {
     const worklog = await Worklog.create(
       {
         task_id: task.id,
-        user_id: actor.id,
+        user_id: actor.id_nik,
         unit_id: task.unit_id,
         work_date: payload.work_date,
         duration_minutes: payload.duration_minutes,
@@ -226,7 +231,7 @@ const createWorklog = async (payload, actor, ipAddress = null) => {
       {
         task_id: task.id,
         worklog_id: worklog.id,
-        actor_id: actor.id,
+        actor_id: actor.id_nik,
         previous_status: prevStatus,
         new_status: nextStatus,
         previous_progress: prevProgress,
@@ -237,7 +242,7 @@ const createWorklog = async (payload, actor, ipAddress = null) => {
     );
 
     await recordActivity({
-      userId: actor.id,
+      userId: actor.id_nik,
       action: 'WORKLOG_CREATED',
       entityType: 'worklog',
       entityId: worklog.id,
@@ -263,6 +268,7 @@ const createWorklog = async (payload, actor, ipAddress = null) => {
 };
 
 const updateWorklog = async (id, payload, actor, ipAddress = null) => {
+  const actorRole = getRoleName(actor);
   return sequelize.transaction(async (t) => {
     const worklog = await Worklog.findByPk(id, { transaction: t, lock: t.LOCK.UPDATE });
     if (!worklog) {
@@ -274,10 +280,10 @@ const updateWorklog = async (id, payload, actor, ipAddress = null) => {
       throw ApiError.notFound('Task terkait tidak ditemukan');
     }
 
-    if (actor.role === ROLES.KEPALA_UNIT && worklog.unit_id !== actor.unit_id) {
+    if (actorRole === ROLES.KEPALA_UNIT && worklog.unit_id !== actor.id_unit) {
       throw ApiError.forbidden('Anda tidak dapat mengubah worklog unit lain');
     }
-    if (actor.role === ROLES.STAFF && worklog.user_id !== actor.id) {
+    if (actorRole === ROLES.STAFF && worklog.user_id !== actor.id_nik) {
       throw ApiError.forbidden('Anda hanya dapat mengubah worklog milik Anda sendiri');
     }
     if (task.status === TASK_STATUS.APPROVED || worklog.approval_status === WORKLOG_APPROVAL_STATUS.APPROVED) {
@@ -305,7 +311,7 @@ const updateWorklog = async (id, payload, actor, ipAddress = null) => {
         {
           task_id: task.id,
           worklog_id: worklog.id,
-          actor_id: actor.id,
+          actor_id: actor.id_nik,
           previous_status: task.status,
           new_status: task.status,
           previous_progress: prevProgress,
@@ -317,7 +323,7 @@ const updateWorklog = async (id, payload, actor, ipAddress = null) => {
     }
 
     await recordActivity({
-      userId: actor.id,
+      userId: actor.id_nik,
       action: 'WORKLOG_UPDATED',
       entityType: 'worklog',
       entityId: worklog.id,
@@ -338,6 +344,7 @@ const updateWorklog = async (id, payload, actor, ipAddress = null) => {
 };
 
 const deleteWorklog = async (id, actor, ipAddress = null) => {
+  const actorRole = getRoleName(actor);
   return sequelize.transaction(async (t) => {
     const worklog = await Worklog.findByPk(id, { transaction: t, lock: t.LOCK.UPDATE });
     if (!worklog) {
@@ -345,10 +352,10 @@ const deleteWorklog = async (id, actor, ipAddress = null) => {
     }
     const task = await Task.findByPk(worklog.task_id, { transaction: t, lock: t.LOCK.UPDATE });
 
-    if (actor.role === ROLES.KEPALA_UNIT && worklog.unit_id !== actor.unit_id) {
+    if (actorRole === ROLES.KEPALA_UNIT && worklog.unit_id !== actor.id_unit) {
       throw ApiError.forbidden('Anda tidak dapat menghapus worklog unit lain');
     }
-    if (actor.role === ROLES.STAFF && worklog.user_id !== actor.id) {
+    if (actorRole === ROLES.STAFF && worklog.user_id !== actor.id_nik) {
       throw ApiError.forbidden('Anda hanya dapat menghapus worklog milik Anda sendiri');
     }
     if (
@@ -363,7 +370,7 @@ const deleteWorklog = async (id, actor, ipAddress = null) => {
     await recalculateTaskActualMinutes(taskId, t);
 
     await recordActivity({
-      userId: actor.id,
+      userId: actor.id_nik,
       action: 'WORKLOG_DELETED',
       entityType: 'worklog',
       entityId: id,
@@ -381,7 +388,7 @@ const reviewWorklog = async (id, payload, actor, ipAddress = null) => {
       throw ApiError.notFound('Worklog tidak ditemukan');
     }
 
-    if (actor.role === ROLES.KEPALA_UNIT && worklog.unit_id !== actor.unit_id) {
+    if (getRoleName(actor) === ROLES.KEPALA_UNIT && worklog.unit_id !== actor.id_unit) {
       throw ApiError.forbidden('Anda hanya dapat mereview worklog di unit Anda');
     }
 
@@ -393,14 +400,14 @@ const reviewWorklog = async (id, payload, actor, ipAddress = null) => {
       {
         approval_status: payload.approval_status,
         review_note: payload.review_note || null,
-        reviewed_by: actor.id,
+        reviewed_by: actor.id_nik,
         reviewed_at: new Date(),
       },
       { transaction: t }
     );
 
     await recordActivity({
-      userId: actor.id,
+      userId: actor.id_nik,
       action: 'WORKLOG_REVIEWED',
       entityType: 'worklog',
       entityId: worklog.id,

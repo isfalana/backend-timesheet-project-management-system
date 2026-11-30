@@ -8,13 +8,15 @@ const {
   Project,
   Unit,
   User,
+  Role,
   ActivityTemplate,
   Worklog,
   ProgressHistory,
   TaskComment,
   TaskAttachment,
+  Prioritas,
 } = require('../models');
-const { ROLES } = require('../constants/roles');
+const { ROLES, getRoleName } = require('../constants/roles');
 const {
   TASK_STATUS,
   ALLOWED_TASK_TRANSITIONS,
@@ -26,67 +28,84 @@ const { getPaginationParams, buildPaginationMeta } = require('../utils/paginatio
 const { getTodayJakarta, addDaysToDateString } = require('../utils/date');
 const { uploadRoot } = require('../middleware/upload');
 const { recordActivity } = require('./audit.service');
+const { createNotification } = require('./notification.service');
 
 const TASK_LIST_INCLUDE = [
   { model: Project, as: 'project', attributes: ['id', 'name', 'code', 'project_type'] },
-  { model: Unit, as: 'unit', attributes: ['id', 'name', 'code'] },
-  { model: User, as: 'assignee', attributes: ['id', 'username', 'full_name', 'position'] },
-  { model: User, as: 'creator', attributes: ['id', 'username', 'full_name'] },
+  { model: Unit, as: 'unit', attributes: ['id_unit', 'nama_unit'] },
+  { model: User, as: 'assignee', attributes: ['id_nik', 'nama_karyawan', 'id_role'] },
+  { model: User, as: 'creator', attributes: ['id_nik', 'nama_karyawan'] },
+  { model: Prioritas, as: 'prioritasDetail', attributes: ['id_prioritas', 'nama_prioritas', 'urutan', 'batas_sisa_hari'] },
 ];
 
 const TASK_DETAIL_INCLUDE = [
   ...TASK_LIST_INCLUDE,
-  { model: User, as: 'approver', attributes: ['id', 'username', 'full_name'] },
+  { model: User, as: 'approver', attributes: ['id_nik', 'nama_karyawan'] },
   { model: ActivityTemplate, as: 'template', attributes: ['id', 'name', 'frequency'] },
   { model: Subtask, as: 'subtasks', separate: true, order: [['sort_order', 'ASC'], ['created_at', 'ASC']] },
   {
     model: Worklog,
     as: 'worklogs',
     separate: true,
-    include: [{ model: User, as: 'user', attributes: ['id', 'username', 'full_name'] }],
+    include: [{ model: User, as: 'user', attributes: ['id_nik', 'nama_karyawan'] }],
     order: [['work_date', 'DESC'], ['created_at', 'DESC']],
   },
   {
     model: ProgressHistory,
     as: 'progressHistories',
     separate: true,
-    include: [{ model: User, as: 'actor', attributes: ['id', 'username', 'full_name', 'role'] }],
+    include: [
+      {
+        model: User,
+        as: 'actor',
+        attributes: ['id_nik', 'nama_karyawan', 'id_role'],
+        include: [{ model: Role, as: 'role', attributes: ['id_role', 'nama_role'] }],
+      },
+    ],
     order: [['created_at', 'DESC']],
   },
   {
     model: TaskComment,
     as: 'comments',
     separate: true,
-    include: [{ model: User, as: 'author', attributes: ['id', 'username', 'full_name', 'role'] }],
+    include: [
+      {
+        model: User,
+        as: 'author',
+        attributes: ['id_nik', 'nama_karyawan', 'id_role'],
+        include: [{ model: Role, as: 'role', attributes: ['id_role', 'nama_role'] }],
+      },
+    ],
     order: [['created_at', 'ASC']],
   },
   {
     model: TaskAttachment,
     as: 'attachments',
     separate: true,
-    include: [{ model: User, as: 'uploader', attributes: ['id', 'username', 'full_name'] }],
+    include: [{ model: User, as: 'uploader', attributes: ['id_nik', 'nama_karyawan'] }],
     order: [['created_at', 'DESC']],
   },
 ];
 
 const assertTaskAccess = (task, actor, { write = false, review = false } = {}) => {
-  if (actor.role === ROLES.ADMIN) {
+  const actorRole = getRoleName(actor);
+  if (actorRole === ROLES.ADMIN) {
     return;
   }
 
-  if (!actor.unit_id || task.unit_id !== actor.unit_id) {
+  if (!actor.id_unit || task.unit_id !== actor.id_unit) {
     throw ApiError.forbidden('Anda tidak memiliki akses terhadap task unit lain');
   }
 
   if (review) {
-    if (actor.role !== ROLES.KEPALA_UNIT) {
+    if (actorRole !== ROLES.KEPALA_UNIT) {
       throw ApiError.forbidden('Hanya Kepala Unit atau Admin yang dapat menyetujui atau meminta revisi');
     }
     return;
   }
 
-  if (actor.role === ROLES.STAFF) {
-    const isOwner = task.assignee_id === actor.id || task.created_by === actor.id;
+  if (actorRole === ROLES.STAFF) {
+    const isOwner = task.assignee_id === actor.id_nik || task.created_by === actor.id_nik;
     if (!isOwner) {
       throw ApiError.forbidden('Anda hanya dapat mengakses task yang ditugaskan kepada Anda');
     }
@@ -105,11 +124,11 @@ const buildTaskListWhere = (query, actor) => {
   if (query.work_mode) where.work_mode = query.work_mode;
   if (query.priority) where.priority = query.priority;
 
-  if (actor.role === ROLES.STAFF) {
-    where[Op.or] = [{ assignee_id: actor.id }, { created_by: actor.id }];
+  if (getRoleName(actor) === ROLES.STAFF) {
+    where[Op.or] = [{ assignee_id: actor.id_nik }, { created_by: actor.id_nik }];
   } else {
     if (query.assignee_id) where.assignee_id = query.assignee_id;
-    if (query.only_mine) where.assignee_id = actor.id;
+    if (query.only_mine) where.assignee_id = actor.id_nik;
   }
 
   const today = getTodayJakarta();
@@ -173,13 +192,14 @@ const getTaskById = async (id, actor) => {
 };
 
 const createTask = async (payload, actor, ipAddress = null) => {
+  const actorRole = getRoleName(actor);
   const createdTaskId = await sequelize.transaction(async (t) => {
     const project = await Project.findByPk(payload.project_id, { transaction: t });
     if (!project) {
       throw ApiError.notFound('Project tidak ditemukan');
     }
 
-    if (actor.role !== ROLES.ADMIN && project.unit_id !== actor.unit_id) {
+    if (actorRole !== ROLES.ADMIN && project.unit_id !== actor.id_unit) {
       throw ApiError.forbidden('Anda tidak dapat membuat task pada project unit lain');
     }
 
@@ -196,37 +216,54 @@ const createTask = async (payload, actor, ipAddress = null) => {
     }
 
     let assigneeId = payload.assignee_id || null;
-    if (actor.role === ROLES.STAFF) {
-      assigneeId = actor.id;
+    if (actorRole === ROLES.STAFF) {
+      assigneeId = actor.id_nik;
     } else if (assigneeId) {
-      const assignee = await User.findByPk(assigneeId, { transaction: t });
-      if (!assignee || !assignee.is_active) {
+      const assignee = await User.findByPk(assigneeId, {
+        include: [{ model: Role, as: 'role' }],
+        transaction: t,
+      });
+      if (!assignee) {
         throw ApiError.badRequest('Penanggung jawab tidak ditemukan atau nonaktif');
       }
-      if (assignee.unit_id !== project.unit_id && assignee.role !== ROLES.ADMIN) {
+      if (assignee.id_unit !== project.unit_id && getRoleName(assignee) !== ROLES.ADMIN) {
         throw ApiError.badRequest('Penanggung jawab harus berasal dari unit kerja yang sama dengan project');
       }
     }
+
+    const priorityToId = {
+      CRITICAL: 'P-01',
+      HIGH: 'P-02',
+      MEDIUM: 'P-03',
+      LOW: 'P-04',
+    };
+    const idToPriority = {
+      'P-01': 'CRITICAL',
+      'P-02': 'HIGH',
+      'P-03': 'MEDIUM',
+      'P-04': 'LOW',
+    };
+    const idPrioritas = payload.id_prioritas || priorityToId[payload.priority] || 'P-03';
+    const finalPriority = payload.priority || idToPriority[idPrioritas] || 'MEDIUM';
 
     const task = await Task.create(
       {
         project_id: project.id,
         unit_id: project.unit_id,
+        id_prioritas: idPrioritas,
         template_id: payload.template_id || null,
         assignee_id: assigneeId,
-        created_by: actor.id,
+        created_by: actor.id_nik,
         title: payload.title,
         description: payload.description || null,
         target: payload.target || null,
         work_mode: payload.work_mode || project.project_type,
-        priority: payload.priority,
+        priority: finalPriority,
         status: payload.status,
         progress_percent: payload.progress_percent,
-        estimated_minutes: payload.estimated_minutes ?? null,
-        actual_minutes: 0,
-        start_date: payload.start_date || null,
+        estimated_minutes: payload.estimated_minutes ?? 0,
+        actual_duration_minutes: 0,
         deadline: payload.deadline || null,
-        reminder_note: payload.reminder_note || null,
       },
       { transaction: t }
     );
@@ -237,7 +274,7 @@ const createTask = async (payload, actor, ipAddress = null) => {
           task_id: task.id,
           title: st.title,
           sort_order: st.sort_order ?? idx,
-          created_by: actor.id,
+          created_by: actor.id_nik,
         })),
         { transaction: t }
       );
@@ -246,7 +283,7 @@ const createTask = async (payload, actor, ipAddress = null) => {
     await ProgressHistory.create(
       {
         task_id: task.id,
-        actor_id: actor.id,
+        actor_id: actor.id_nik,
         previous_status: null,
         new_status: task.status,
         previous_progress: null,
@@ -257,7 +294,7 @@ const createTask = async (payload, actor, ipAddress = null) => {
     );
 
     await recordActivity({
-      userId: actor.id,
+      userId: actor.id_nik,
       action: 'TASK_CREATED',
       entityType: 'task',
       entityId: task.id,
@@ -273,6 +310,7 @@ const createTask = async (payload, actor, ipAddress = null) => {
 };
 
 const updateTask = async (id, payload, actor, ipAddress = null) => {
+  const actorRole = getRoleName(actor);
   await sequelize.transaction(async (t) => {
     const task = await Task.findByPk(id, { transaction: t });
     if (!task) {
@@ -282,15 +320,18 @@ const updateTask = async (id, payload, actor, ipAddress = null) => {
     assertTaskAccess(task, actor, { write: true });
 
     if (payload.assignee_id !== undefined) {
-      if (actor.role === ROLES.STAFF && payload.assignee_id !== actor.id) {
+      if (actorRole === ROLES.STAFF && payload.assignee_id !== actor.id_nik) {
         throw ApiError.forbidden('Staff tidak dapat mengalihkan penanggung jawab task ke pengguna lain');
       }
       if (payload.assignee_id) {
-        const assignee = await User.findByPk(payload.assignee_id, { transaction: t });
-        if (!assignee || !assignee.is_active) {
+        const assignee = await User.findByPk(payload.assignee_id, {
+          include: [{ model: Role, as: 'role' }],
+          transaction: t,
+        });
+        if (!assignee) {
           throw ApiError.badRequest('Penanggung jawab tidak ditemukan atau nonaktif');
         }
-        if (assignee.unit_id !== task.unit_id && assignee.role !== ROLES.ADMIN) {
+        if (assignee.id_unit !== task.unit_id && getRoleName(assignee) !== ROLES.ADMIN) {
           throw ApiError.badRequest('Penanggung jawab harus berasal dari unit kerja yang sama');
         }
       }
@@ -309,7 +350,7 @@ const updateTask = async (id, payload, actor, ipAddress = null) => {
       await ProgressHistory.create(
         {
           task_id: task.id,
-          actor_id: actor.id,
+          actor_id: actor.id_nik,
           previous_status: task.status,
           new_status: task.status,
           previous_progress: prevProgress,
@@ -321,7 +362,7 @@ const updateTask = async (id, payload, actor, ipAddress = null) => {
     }
 
     await recordActivity({
-      userId: actor.id,
+      userId: actor.id_nik,
       action: 'TASK_UPDATED',
       entityType: 'task',
       entityId: task.id,
@@ -391,7 +432,7 @@ const changeTaskStatus = async (id, payload, actor, ipAddress = null) => {
       updates.submitted_at = new Date();
     } else if (nextStatus === TASK_STATUS.APPROVED) {
       updates.approved_at = new Date();
-      updates.approved_by = actor.id;
+      updates.approved_by = actor.id_nik;
     } else if (nextStatus === TASK_STATUS.REVISION) {
       updates.revision_count = task.revision_count + 1;
       updates.last_revision_note = payload.note.trim();
@@ -404,7 +445,7 @@ const changeTaskStatus = async (id, payload, actor, ipAddress = null) => {
     await ProgressHistory.create(
       {
         task_id: task.id,
-        actor_id: actor.id,
+        actor_id: actor.id_nik,
         previous_status: prevStatus,
         new_status: nextStatus,
         previous_progress: prevProgress,
@@ -425,7 +466,7 @@ const changeTaskStatus = async (id, payload, actor, ipAddress = null) => {
       await TaskComment.create(
         {
           task_id: task.id,
-          user_id: actor.id,
+          user_id: actor.id_nik,
           comment_type: commentType,
           content: payload.note ? payload.note.trim() : 'Task disetujui',
         },
@@ -434,7 +475,7 @@ const changeTaskStatus = async (id, payload, actor, ipAddress = null) => {
     }
 
     await recordActivity({
-      userId: actor.id,
+      userId: actor.id_nik,
       action: 'TASK_STATUS_CHANGED',
       entityType: 'task',
       entityId: task.id,
@@ -442,6 +483,45 @@ const changeTaskStatus = async (id, payload, actor, ipAddress = null) => {
       ipAddress,
       transaction: t,
     });
+
+    // Notifikasi alur persetujuan
+    if (nextStatus === TASK_STATUS.SUBMITTED) {
+      const unit = await Unit.findByPk(task.unit_id, { transaction: t });
+      if (unit && unit.nik_karyawan && unit.nik_karyawan !== actor.id_nik) {
+        await createNotification(
+          {
+            id_nik: unit.nik_karyawan,
+            id_task: task.id,
+            title: 'Tugas Memerlukan Review',
+            body: `Tugas "${task.title}" telah diserahkan untuk direview.`,
+            type: 'TASK_SUBMITTED',
+          },
+          { transaction: t }
+        );
+      }
+    } else if (nextStatus === TASK_STATUS.APPROVED && task.assignee_id && task.assignee_id !== actor.id_nik) {
+      await createNotification(
+        {
+          id_nik: task.assignee_id,
+          id_task: task.id,
+          title: 'Tugas Disetujui',
+          body: `Tugas "${task.title}" telah disetujui oleh Kepala Unit.`,
+          type: 'TASK_APPROVED',
+        },
+        { transaction: t }
+      );
+    } else if (nextStatus === TASK_STATUS.REVISION && task.assignee_id && task.assignee_id !== actor.id_nik) {
+      await createNotification(
+        {
+          id_nik: task.assignee_id,
+          id_task: task.id,
+          title: 'Tugas Memerlukan Revisi',
+          body: `Tugas "${task.title}" memerlukan perbaikan: ${payload.note}`,
+          type: 'TASK_REVISION',
+        },
+        { transaction: t }
+      );
+    }
   });
 
   return Task.findByPk(id, { include: TASK_DETAIL_INCLUDE });
@@ -453,12 +533,12 @@ const deleteTask = async (id, actor, ipAddress = null) => {
     throw ApiError.notFound('Task tidak ditemukan');
   }
   assertTaskAccess(task, actor, { write: true });
-  if (actor.role === ROLES.STAFF && task.status !== TASK_STATUS.DRAFT) {
+  if (getRoleName(actor) === ROLES.STAFF && task.status !== TASK_STATUS.DRAFT) {
     throw ApiError.forbidden('Staff hanya dapat menghapus task yang masih berstatus DRAFT');
   }
   await task.destroy();
   await recordActivity({
-    userId: actor.id,
+    userId: actor.id_nik,
     action: 'TASK_DELETED',
     entityType: 'task',
     entityId: id,
@@ -475,7 +555,7 @@ const addSubtask = async (taskId, payload, actor) => {
     task_id: task.id,
     title: payload.title,
     sort_order: payload.sort_order ?? 0,
-    created_by: actor.id,
+    created_by: actor.id_nik,
   });
 };
 
@@ -489,7 +569,7 @@ const updateSubtask = async (taskId, subtaskId, payload, actor) => {
 
   const updates = { ...payload };
   if (payload.is_completed !== undefined) {
-    updates.completed_by = payload.is_completed ? actor.id : null;
+    updates.completed_by = payload.is_completed ? actor.id_nik : null;
     updates.completed_at = payload.is_completed ? new Date() : null;
   }
 
@@ -514,13 +594,20 @@ const addComment = async (taskId, payload, actor) => {
 
   const comment = await TaskComment.create({
     task_id: task.id,
-    user_id: actor.id,
+    user_id: actor.id_nik,
     comment_type: payload.comment_type,
     content: payload.content,
   });
 
   return TaskComment.findByPk(comment.id, {
-    include: [{ model: User, as: 'author', attributes: ['id', 'username', 'full_name', 'role'] }],
+    include: [
+      {
+        model: User,
+        as: 'author',
+        attributes: ['id_nik', 'nama_karyawan', 'id_role'],
+        include: [{ model: Role, as: 'role', attributes: ['id_role', 'nama_role'] }],
+      },
+    ],
   });
 };
 
@@ -531,7 +618,14 @@ const getProgressHistory = async (taskId, actor) => {
 
   return ProgressHistory.findAll({
     where: { task_id: taskId },
-    include: [{ model: User, as: 'actor', attributes: ['id', 'username', 'full_name', 'role'] }],
+    include: [
+      {
+        model: User,
+        as: 'actor',
+        attributes: ['id_nik', 'nama_karyawan', 'id_role'],
+        include: [{ model: Role, as: 'role', attributes: ['id_role', 'nama_role'] }],
+      },
+    ],
     order: [['created_at', 'DESC']],
   });
 };
@@ -562,7 +656,7 @@ const addAttachment = async (taskId, file, worklogId, actor) => {
   return TaskAttachment.create({
     task_id: taskId,
     worklog_id: worklogId || null,
-    uploaded_by: actor.id,
+    uploaded_by: actor.id_nik,
     original_name: file.originalname,
     stored_name: file.filename,
     mime_type: file.mimetype,
@@ -594,7 +688,7 @@ const deleteAttachment = async (taskId, attachmentId, actor) => {
   const attachment = await TaskAttachment.findOne({ where: { id: attachmentId, task_id: taskId } });
   if (!attachment) throw ApiError.notFound('Lampiran tidak ditemukan');
 
-  if (actor.role === ROLES.STAFF && attachment.uploaded_by !== actor.id) {
+  if (getRoleName(actor) === ROLES.STAFF && attachment.uploaded_by !== actor.id_nik) {
     throw ApiError.forbidden('Staff hanya dapat menghapus lampiran yang diunggah sendiri');
   }
 

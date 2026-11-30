@@ -4,19 +4,45 @@ module.exports = (sequelize) => {
   const RefreshToken = sequelize.define(
     'RefreshToken',
     {
-      id: {
+      id_session: {
         type: DataTypes.UUID,
         defaultValue: DataTypes.UUIDV4,
         primaryKey: true,
       },
-      user_id: {
-        type: DataTypes.UUID,
+      id: {
+        type: DataTypes.VIRTUAL,
+        get() {
+          return this.id_session;
+        },
+      },
+      id_nik: {
+        type: DataTypes.STRING(50),
         allowNull: false,
       },
+      user_id: {
+        type: DataTypes.VIRTUAL,
+        get() {
+          return this.id_nik;
+        },
+        set(val) {
+          if (val) this.setDataValue('id_nik', val);
+        },
+      },
       token_hash: {
-        type: DataTypes.STRING(128),
+        type: DataTypes.STRING(255),
         allowNull: false,
-        unique: true,
+      },
+      device_id: {
+        type: DataTypes.STRING(255),
+        allowNull: true,
+      },
+      user_agent: {
+        type: DataTypes.TEXT,
+        allowNull: true,
+      },
+      ip_address: {
+        type: DataTypes.STRING(45),
+        allowNull: true,
       },
       expires_at: {
         type: DataTypes.DATE,
@@ -30,18 +56,12 @@ module.exports = (sequelize) => {
         type: DataTypes.UUID,
         allowNull: true,
       },
-      user_agent: {
-        type: DataTypes.STRING(255),
-        allowNull: true,
-      },
-      ip_address: {
-        type: DataTypes.STRING(64),
-        allowNull: true,
-      },
     },
     {
-      tableName: 'refresh_tokens',
+      tableName: 'user_sessions',
       underscored: true,
+      createdAt: 'created_at',
+      updatedAt: 'updated_at',
     }
   );
 

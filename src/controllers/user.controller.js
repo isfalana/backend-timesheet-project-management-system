@@ -13,7 +13,7 @@ const getUserById = asyncHandler(async (req, res) => {
 });
 
 const createUser = asyncHandler(async (req, res) => {
-  const user = await userService.createUser(req.body, req.user.id, req.ip);
+  const user = await userService.createUser(req.body, req.user.id_nik, req.ip);
   return sendSuccess(res, {
     statusCode: 201,
     message: 'Akun pengguna berhasil dibuat',
@@ -22,7 +22,7 @@ const createUser = asyncHandler(async (req, res) => {
 });
 
 const updateUser = asyncHandler(async (req, res) => {
-  const user = await userService.updateUser(req.params.id, req.body, req.user.id, req.ip);
+  const user = await userService.updateUser(req.params.id, req.body, req.user.id_nik, req.ip);
   return sendSuccess(res, {
     message: 'Akun pengguna berhasil diperbarui',
     data: user,
@@ -30,7 +30,7 @@ const updateUser = asyncHandler(async (req, res) => {
 });
 
 const resetPassword = asyncHandler(async (req, res) => {
-  const result = await userService.resetPassword(req.params.id, req.body, req.user.id, req.ip);
+  const result = await userService.resetPassword(req.params.id, req.body, req.user.id_nik, req.ip);
   return sendSuccess(res, {
     message: 'Kata sandi pengguna berhasil direset',
     data: result,

@@ -2,7 +2,8 @@
 
 module.exports = {
   async up(queryInterface, Sequelize) {
-    await queryInterface.createTable('worklogs', {
+    // 1. Worklog (Singular)
+    await queryInterface.createTable('worklog', {
       id: {
         type: Sequelize.UUID,
         defaultValue: Sequelize.UUIDV4,
@@ -13,28 +14,28 @@ module.exports = {
         type: Sequelize.UUID,
         allowNull: false,
         references: {
-          model: 'tasks',
+          model: 'task',
           key: 'id',
         },
         onUpdate: 'CASCADE',
         onDelete: 'CASCADE',
       },
       user_id: {
-        type: Sequelize.UUID,
+        type: Sequelize.STRING(50),
         allowNull: false,
         references: {
           model: 'users',
-          key: 'id',
+          key: 'id_nik',
         },
         onUpdate: 'CASCADE',
         onDelete: 'CASCADE',
       },
       unit_id: {
-        type: Sequelize.UUID,
+        type: Sequelize.STRING(20),
         allowNull: false,
         references: {
-          model: 'units',
-          key: 'id',
+          model: 'unit',
+          key: 'id_unit',
         },
         onUpdate: 'CASCADE',
         onDelete: 'RESTRICT',
@@ -64,7 +65,7 @@ module.exports = {
         allowNull: true,
       },
       approval_status: {
-        type: Sequelize.ENUM('RECORDED', 'APPROVED', 'REVISION'),
+        type: Sequelize.STRING(30),
         allowNull: false,
         defaultValue: 'RECORDED',
       },
@@ -73,11 +74,11 @@ module.exports = {
         allowNull: true,
       },
       reviewed_by: {
-        type: Sequelize.UUID,
+        type: Sequelize.STRING(50),
         allowNull: true,
         references: {
           model: 'users',
-          key: 'id',
+          key: 'id_nik',
         },
         onUpdate: 'CASCADE',
         onDelete: 'SET NULL',
@@ -96,9 +97,21 @@ module.exports = {
         allowNull: false,
         defaultValue: Sequelize.literal('CURRENT_TIMESTAMP'),
       },
+      deleted_at: {
+        type: Sequelize.DATE,
+        allowNull: true,
+      },
     });
 
-    await queryInterface.createTable('progress_histories', {
+    await queryInterface.addIndex('worklog', ['task_id'], { name: 'idx_worklog_task_id' });
+    await queryInterface.addIndex('worklog', ['user_id', 'work_date'], {
+      name: 'idx_worklog_user_work_date',
+    });
+    await queryInterface.addIndex('worklog', ['unit_id'], { name: 'idx_worklog_unit_id' });
+    await queryInterface.addIndex('worklog', ['deleted_at'], { name: 'idx_worklog_deleted_at' });
+
+    // 2. Task History / Progress History (Mirip laporan_history)
+    await queryInterface.createTable('task_history', {
       id: {
         type: Sequelize.UUID,
         defaultValue: Sequelize.UUIDV4,
@@ -109,7 +122,7 @@ module.exports = {
         type: Sequelize.UUID,
         allowNull: false,
         references: {
-          model: 'tasks',
+          model: 'task',
           key: 'id',
         },
         onUpdate: 'CASCADE',
@@ -119,21 +132,29 @@ module.exports = {
         type: Sequelize.UUID,
         allowNull: true,
         references: {
-          model: 'worklogs',
+          model: 'worklog',
           key: 'id',
         },
         onUpdate: 'CASCADE',
         onDelete: 'SET NULL',
       },
       actor_id: {
-        type: Sequelize.UUID,
-        allowNull: false,
+        type: Sequelize.STRING(50),
+        allowNull: true,
         references: {
           model: 'users',
-          key: 'id',
+          key: 'id_nik',
         },
         onUpdate: 'CASCADE',
-        onDelete: 'RESTRICT',
+        onDelete: 'SET NULL',
+      },
+      activity_type: {
+        type: Sequelize.STRING(60),
+        allowNull: false,
+      },
+      description: {
+        type: Sequelize.TEXT,
+        allowNull: false,
       },
       previous_status: {
         type: Sequelize.STRING(30),
@@ -141,7 +162,7 @@ module.exports = {
       },
       new_status: {
         type: Sequelize.STRING(30),
-        allowNull: false,
+        allowNull: true,
       },
       previous_progress: {
         type: Sequelize.INTEGER,
@@ -149,10 +170,18 @@ module.exports = {
       },
       new_progress: {
         type: Sequelize.INTEGER,
-        allowNull: false,
+        allowNull: true,
       },
-      note: {
-        type: Sequelize.TEXT,
+      old_value: {
+        type: Sequelize.JSONB,
+        allowNull: true,
+      },
+      new_value: {
+        type: Sequelize.JSONB,
+        allowNull: true,
+      },
+      metadata: {
+        type: Sequelize.JSONB,
         allowNull: true,
       },
       created_at: {
@@ -162,7 +191,12 @@ module.exports = {
       },
     });
 
-    await queryInterface.createTable('task_comments', {
+    await queryInterface.addIndex('task_history', ['task_id'], { name: 'idx_task_history_task_id' });
+    await queryInterface.addIndex('task_history', ['actor_id'], { name: 'idx_task_history_actor_id' });
+    await queryInterface.addIndex('task_history', ['created_at'], { name: 'idx_task_history_created_at' });
+
+    // 3. Task Comment (Catatan / Kendala / Catatan Revisi)
+    await queryInterface.createTable('task_comment', {
       id: {
         type: Sequelize.UUID,
         defaultValue: Sequelize.UUIDV4,
@@ -173,30 +207,30 @@ module.exports = {
         type: Sequelize.UUID,
         allowNull: false,
         references: {
-          model: 'tasks',
+          model: 'task',
           key: 'id',
         },
         onUpdate: 'CASCADE',
         onDelete: 'CASCADE',
       },
       user_id: {
-        type: Sequelize.UUID,
+        type: Sequelize.STRING(50),
         allowNull: false,
         references: {
           model: 'users',
-          key: 'id',
+          key: 'id_nik',
         },
         onUpdate: 'CASCADE',
         onDelete: 'RESTRICT',
       },
-      comment_type: {
-        type: Sequelize.ENUM('NOTE', 'OBSTACLE', 'REVIEW', 'REVISION', 'APPROVAL'),
-        allowNull: false,
-        defaultValue: 'NOTE',
-      },
-      content: {
+      comment: {
         type: Sequelize.TEXT,
         allowNull: false,
+      },
+      is_revision_note: {
+        type: Sequelize.BOOLEAN,
+        allowNull: false,
+        defaultValue: false,
       },
       created_at: {
         type: Sequelize.DATE,
@@ -208,9 +242,16 @@ module.exports = {
         allowNull: false,
         defaultValue: Sequelize.literal('CURRENT_TIMESTAMP'),
       },
+      deleted_at: {
+        type: Sequelize.DATE,
+        allowNull: true,
+      },
     });
 
-    await queryInterface.createTable('task_attachments', {
+    await queryInterface.addIndex('task_comment', ['task_id'], { name: 'idx_task_comment_task_id' });
+
+    // 4. Task Attachment (Evidence / Lampiran Bukti)
+    await queryInterface.createTable('task_attachment', {
       id: {
         type: Sequelize.UUID,
         defaultValue: Sequelize.UUIDV4,
@@ -221,7 +262,7 @@ module.exports = {
         type: Sequelize.UUID,
         allowNull: false,
         references: {
-          model: 'tasks',
+          model: 'task',
           key: 'id',
         },
         onUpdate: 'CASCADE',
@@ -231,37 +272,91 @@ module.exports = {
         type: Sequelize.UUID,
         allowNull: true,
         references: {
-          model: 'worklogs',
+          model: 'worklog',
           key: 'id',
         },
         onUpdate: 'CASCADE',
         onDelete: 'SET NULL',
       },
-      uploaded_by: {
-        type: Sequelize.UUID,
-        allowNull: false,
-        references: {
-          model: 'users',
-          key: 'id',
-        },
-        onUpdate: 'CASCADE',
-        onDelete: 'RESTRICT',
-      },
-      original_name: {
+      file_name: {
         type: Sequelize.STRING(255),
         allowNull: false,
       },
-      stored_name: {
-        type: Sequelize.STRING(255),
+      file_path: {
+        type: Sequelize.TEXT,
+        allowNull: false,
+      },
+      file_size: {
+        type: Sequelize.INTEGER,
         allowNull: false,
       },
       mime_type: {
         type: Sequelize.STRING(120),
         allowNull: false,
       },
-      size_bytes: {
-        type: Sequelize.INTEGER,
+      uploaded_by: {
+        type: Sequelize.STRING(50),
         allowNull: false,
+        references: {
+          model: 'users',
+          key: 'id_nik',
+        },
+        onUpdate: 'CASCADE',
+        onDelete: 'RESTRICT',
+      },
+      created_at: {
+        type: Sequelize.DATE,
+        allowNull: false,
+        defaultValue: Sequelize.literal('CURRENT_TIMESTAMP'),
+      },
+    });
+
+    await queryInterface.addIndex('task_attachment', ['task_id'], { name: 'idx_task_attachment_task_id' });
+
+    // 5. Notifications (Aligned with Aplikasi Laporan)
+    await queryInterface.createTable('notifications', {
+      id_notification: {
+        type: Sequelize.UUID,
+        defaultValue: Sequelize.UUIDV4,
+        primaryKey: true,
+        allowNull: false,
+      },
+      id_nik: {
+        type: Sequelize.STRING(50),
+        allowNull: false,
+        references: {
+          model: 'users',
+          key: 'id_nik',
+        },
+        onUpdate: 'CASCADE',
+        onDelete: 'CASCADE',
+      },
+      id_task: {
+        type: Sequelize.UUID,
+        allowNull: true,
+        references: {
+          model: 'task',
+          key: 'id',
+        },
+        onUpdate: 'CASCADE',
+        onDelete: 'SET NULL',
+      },
+      title: {
+        type: Sequelize.STRING(255),
+        allowNull: false,
+      },
+      body: {
+        type: Sequelize.TEXT,
+        allowNull: false,
+      },
+      type: {
+        type: Sequelize.STRING(50),
+        allowNull: true,
+      },
+      is_read: {
+        type: Sequelize.BOOLEAN,
+        allowNull: false,
+        defaultValue: false,
       },
       created_at: {
         type: Sequelize.DATE,
@@ -275,20 +370,16 @@ module.exports = {
       },
     });
 
-    await queryInterface.addIndex('worklogs', ['task_id'], { name: 'idx_worklogs_task_id' });
-    await queryInterface.addIndex('worklogs', ['user_id', 'work_date'], { name: 'idx_worklogs_user_date' });
-    await queryInterface.addIndex('worklogs', ['unit_id', 'work_date'], { name: 'idx_worklogs_unit_date' });
-    await queryInterface.addIndex('progress_histories', ['task_id', 'created_at'], { name: 'idx_progress_histories_task_created' });
-    await queryInterface.addIndex('task_comments', ['task_id'], { name: 'idx_task_comments_task_id' });
-    await queryInterface.addIndex('task_attachments', ['task_id'], { name: 'idx_task_attachments_task_id' });
+    await queryInterface.addIndex('notifications', ['id_nik'], { name: 'idx_notifications_id_nik' });
+    await queryInterface.addIndex('notifications', ['is_read'], { name: 'idx_notifications_is_read' });
+    await queryInterface.addIndex('notifications', ['created_at'], { name: 'idx_notifications_created_at' });
   },
 
   async down(queryInterface) {
-    await queryInterface.dropTable('task_attachments');
-    await queryInterface.dropTable('task_comments');
-    await queryInterface.dropTable('progress_histories');
-    await queryInterface.dropTable('worklogs');
-    await queryInterface.sequelize.query('DROP TYPE IF EXISTS "enum_worklogs_approval_status";');
-    await queryInterface.sequelize.query('DROP TYPE IF EXISTS "enum_task_comments_comment_type";');
+    await queryInterface.dropTable('notifications');
+    await queryInterface.dropTable('task_attachment');
+    await queryInterface.dropTable('task_comment');
+    await queryInterface.dropTable('task_history');
+    await queryInterface.dropTable('worklog');
   },
 };

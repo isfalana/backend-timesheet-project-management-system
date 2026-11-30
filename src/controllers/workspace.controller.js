@@ -13,7 +13,7 @@ const getWorkspaceById = asyncHandler(async (req, res) => {
 });
 
 const createWorkspace = asyncHandler(async (req, res) => {
-  const workspace = await workspaceService.createWorkspace(req.body, req.user.id, req.ip);
+  const workspace = await workspaceService.createWorkspace(req.body, req.user.id_nik, req.ip);
   return sendSuccess(res, {
     statusCode: 201,
     message: 'Workspace berhasil dibuat',
@@ -22,7 +22,7 @@ const createWorkspace = asyncHandler(async (req, res) => {
 });
 
 const updateWorkspace = asyncHandler(async (req, res) => {
-  const workspace = await workspaceService.updateWorkspace(req.params.id, req.body, req.user.id, req.ip);
+  const workspace = await workspaceService.updateWorkspace(req.params.id, req.body, req.user.id_nik, req.ip);
   return sendSuccess(res, {
     message: 'Workspace berhasil diperbarui',
     data: workspace,

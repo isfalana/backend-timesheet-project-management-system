@@ -2,7 +2,94 @@
 
 module.exports = {
   async up(queryInterface, Sequelize) {
-    await queryInterface.createTable('activity_templates', {
+    // 1. Prioritas (Aligned with Aplikasi Laporan)
+    await queryInterface.createTable('prioritas', {
+      id_prioritas: {
+        type: Sequelize.STRING(20),
+        primaryKey: true,
+        allowNull: false,
+      },
+      nama_prioritas: {
+        type: Sequelize.STRING(100),
+        allowNull: false,
+        unique: true,
+      },
+      urutan: {
+        type: Sequelize.INTEGER,
+        allowNull: false,
+        unique: true,
+      },
+      batas_sisa_hari: {
+        type: Sequelize.INTEGER,
+        allowNull: true,
+      },
+      is_active: {
+        type: Sequelize.BOOLEAN,
+        allowNull: false,
+        defaultValue: true,
+      },
+      created_at: {
+        type: Sequelize.DATE,
+        allowNull: false,
+        defaultValue: Sequelize.literal('CURRENT_TIMESTAMP'),
+      },
+      updated_at: {
+        type: Sequelize.DATE,
+        allowNull: false,
+        defaultValue: Sequelize.literal('CURRENT_TIMESTAMP'),
+      },
+      deleted_at: {
+        type: Sequelize.DATE,
+        allowNull: true,
+      },
+    });
+
+    await queryInterface.addIndex('prioritas', ['is_active', 'urutan'], {
+      name: 'idx_prioritas_active_urutan',
+    });
+
+    // Seed initial default priorities
+    await queryInterface.bulkInsert('prioritas', [
+      {
+        id_prioritas: 'P-01',
+        nama_prioritas: 'Kritis',
+        urutan: 1,
+        batas_sisa_hari: 0,
+        is_active: true,
+        created_at: new Date(),
+        updated_at: new Date(),
+      },
+      {
+        id_prioritas: 'P-02',
+        nama_prioritas: 'Tinggi',
+        urutan: 2,
+        batas_sisa_hari: 1,
+        is_active: true,
+        created_at: new Date(),
+        updated_at: new Date(),
+      },
+      {
+        id_prioritas: 'P-03',
+        nama_prioritas: 'Sedang',
+        urutan: 3,
+        batas_sisa_hari: 3,
+        is_active: true,
+        created_at: new Date(),
+        updated_at: new Date(),
+      },
+      {
+        id_prioritas: 'P-04',
+        nama_prioritas: 'Rendah',
+        urutan: 4,
+        batas_sisa_hari: 7,
+        is_active: true,
+        created_at: new Date(),
+        updated_at: new Date(),
+      },
+    ]);
+
+    // 2. Template Kegiatan (Mirip template_tindakan)
+    await queryInterface.createTable('template_kegiatan', {
       id: {
         type: Sequelize.UUID,
         defaultValue: Sequelize.UUIDV4,
@@ -10,11 +97,11 @@ module.exports = {
         allowNull: false,
       },
       unit_id: {
-        type: Sequelize.UUID,
+        type: Sequelize.STRING(20),
         allowNull: true,
         references: {
-          model: 'units',
-          key: 'id',
+          model: 'unit',
+          key: 'id_unit',
         },
         onUpdate: 'CASCADE',
         onDelete: 'CASCADE',
@@ -37,7 +124,7 @@ module.exports = {
         defaultValue: 60,
       },
       frequency: {
-        type: Sequelize.ENUM('DAILY', 'WEEKLY', 'MONTHLY', 'AD_HOC'),
+        type: Sequelize.STRING(20),
         allowNull: false,
         defaultValue: 'DAILY',
       },
@@ -47,11 +134,11 @@ module.exports = {
         defaultValue: true,
       },
       created_by: {
-        type: Sequelize.UUID,
+        type: Sequelize.STRING(50),
         allowNull: false,
         references: {
           model: 'users',
-          key: 'id',
+          key: 'id_nik',
         },
         onUpdate: 'CASCADE',
         onDelete: 'RESTRICT',
@@ -66,9 +153,18 @@ module.exports = {
         allowNull: false,
         defaultValue: Sequelize.literal('CURRENT_TIMESTAMP'),
       },
+      deleted_at: {
+        type: Sequelize.DATE,
+        allowNull: true,
+      },
     });
 
-    await queryInterface.createTable('projects', {
+    await queryInterface.addIndex('template_kegiatan', ['unit_id'], {
+      name: 'idx_template_kegiatan_unit_id',
+    });
+
+    // 3. Project (Singular)
+    await queryInterface.createTable('project', {
       id: {
         type: Sequelize.UUID,
         defaultValue: Sequelize.UUIDV4,
@@ -76,11 +172,11 @@ module.exports = {
         allowNull: false,
       },
       unit_id: {
-        type: Sequelize.UUID,
+        type: Sequelize.STRING(20),
         allowNull: false,
         references: {
-          model: 'units',
-          key: 'id',
+          model: 'unit',
+          key: 'id_unit',
         },
         onUpdate: 'CASCADE',
         onDelete: 'RESTRICT',
@@ -98,33 +194,39 @@ module.exports = {
         allowNull: true,
       },
       project_type: {
-        type: Sequelize.ENUM('PROJECT', 'ROUTINE'),
+        type: Sequelize.STRING(50),
         allowNull: false,
-        defaultValue: 'PROJECT',
+        defaultValue: 'STANDARD',
       },
-      target: {
-        type: Sequelize.TEXT,
-        allowNull: true,
+      status: {
+        type: Sequelize.STRING(50),
+        allowNull: false,
+        defaultValue: 'PLANNING',
       },
       start_date: {
         type: Sequelize.DATEONLY,
         allowNull: true,
       },
-      deadline: {
+      end_date: {
         type: Sequelize.DATEONLY,
         allowNull: true,
       },
-      status: {
-        type: Sequelize.ENUM('PLANNING', 'ACTIVE', 'ON_HOLD', 'COMPLETED', 'ARCHIVED'),
+      target_completion_percent: {
+        type: Sequelize.INTEGER,
         allowNull: false,
-        defaultValue: 'ACTIVE',
+        defaultValue: 100,
+      },
+      current_progress_percent: {
+        type: Sequelize.INTEGER,
+        allowNull: false,
+        defaultValue: 0,
       },
       created_by: {
-        type: Sequelize.UUID,
+        type: Sequelize.STRING(50),
         allowNull: false,
         references: {
           model: 'users',
-          key: 'id',
+          key: 'id_nik',
         },
         onUpdate: 'CASCADE',
         onDelete: 'RESTRICT',
@@ -139,9 +241,24 @@ module.exports = {
         allowNull: false,
         defaultValue: Sequelize.literal('CURRENT_TIMESTAMP'),
       },
+      deleted_at: {
+        type: Sequelize.DATE,
+        allowNull: true,
+      },
     });
 
-    await queryInterface.createTable('tasks', {
+    await queryInterface.addIndex('project', ['unit_id'], {
+      name: 'idx_project_unit_id',
+    });
+    await queryInterface.addIndex('project', ['status'], {
+      name: 'idx_project_status',
+    });
+    await queryInterface.addIndex('project', ['deleted_at'], {
+      name: 'idx_project_deleted_at',
+    });
+
+    // 4. Task (Singular)
+    await queryInterface.createTable('task', {
       id: {
         type: Sequelize.UUID,
         defaultValue: Sequelize.UUIDV4,
@@ -150,20 +267,31 @@ module.exports = {
       },
       project_id: {
         type: Sequelize.UUID,
-        allowNull: false,
+        allowNull: true,
         references: {
-          model: 'projects',
+          model: 'project',
           key: 'id',
         },
         onUpdate: 'CASCADE',
-        onDelete: 'CASCADE',
+        onDelete: 'SET NULL',
       },
       unit_id: {
-        type: Sequelize.UUID,
+        type: Sequelize.STRING(20),
         allowNull: false,
         references: {
-          model: 'units',
-          key: 'id',
+          model: 'unit',
+          key: 'id_unit',
+        },
+        onUpdate: 'CASCADE',
+        onDelete: 'RESTRICT',
+      },
+      id_prioritas: {
+        type: Sequelize.STRING(20),
+        allowNull: false,
+        defaultValue: 'P-03',
+        references: {
+          model: 'prioritas',
+          key: 'id_prioritas',
         },
         onUpdate: 'CASCADE',
         onDelete: 'RESTRICT',
@@ -172,28 +300,28 @@ module.exports = {
         type: Sequelize.UUID,
         allowNull: true,
         references: {
-          model: 'activity_templates',
+          model: 'template_kegiatan',
           key: 'id',
         },
         onUpdate: 'CASCADE',
         onDelete: 'SET NULL',
       },
       assignee_id: {
-        type: Sequelize.UUID,
+        type: Sequelize.STRING(50),
         allowNull: true,
         references: {
           model: 'users',
-          key: 'id',
+          key: 'id_nik',
         },
         onUpdate: 'CASCADE',
         onDelete: 'SET NULL',
       },
       created_by: {
-        type: Sequelize.UUID,
+        type: Sequelize.STRING(50),
         allowNull: false,
         references: {
           model: 'users',
-          key: 'id',
+          key: 'id_nik',
         },
         onUpdate: 'CASCADE',
         onDelete: 'RESTRICT',
@@ -215,17 +343,17 @@ module.exports = {
         allowNull: true,
       },
       work_mode: {
-        type: Sequelize.ENUM('PROJECT', 'ROUTINE'),
+        type: Sequelize.STRING(30),
         allowNull: false,
         defaultValue: 'PROJECT',
       },
       priority: {
-        type: Sequelize.ENUM('LOW', 'MEDIUM', 'HIGH', 'URGENT'),
+        type: Sequelize.STRING(30),
         allowNull: false,
         defaultValue: 'MEDIUM',
       },
       status: {
-        type: Sequelize.ENUM('DRAFT', 'IN_PROGRESS', 'SUBMITTED', 'APPROVED', 'REVISION'),
+        type: Sequelize.STRING(30),
         allowNull: false,
         defaultValue: 'DRAFT',
       },
@@ -236,38 +364,40 @@ module.exports = {
       },
       estimated_minutes: {
         type: Sequelize.INTEGER,
-        allowNull: true,
+        allowNull: false,
+        defaultValue: 0,
+      },
+      actual_duration_minutes: {
+        type: Sequelize.INTEGER,
+        allowNull: false,
+        defaultValue: 0,
       },
       actual_minutes: {
         type: Sequelize.INTEGER,
         allowNull: false,
         defaultValue: 0,
       },
-      start_date: {
-        type: Sequelize.DATEONLY,
-        allowNull: true,
-      },
       deadline: {
-        type: Sequelize.DATEONLY,
-        allowNull: true,
-      },
-      submitted_at: {
         type: Sequelize.DATE,
         allowNull: true,
+      },
+      approved_by: {
+        type: Sequelize.STRING(50),
+        allowNull: true,
+        references: {
+          model: 'users',
+          key: 'id_nik',
+        },
+        onUpdate: 'CASCADE',
+        onDelete: 'SET NULL',
       },
       approved_at: {
         type: Sequelize.DATE,
         allowNull: true,
       },
-      approved_by: {
-        type: Sequelize.UUID,
+      approval_notes: {
+        type: Sequelize.TEXT,
         allowNull: true,
-        references: {
-          model: 'users',
-          key: 'id',
-        },
-        onUpdate: 'CASCADE',
-        onDelete: 'SET NULL',
       },
       revision_count: {
         type: Sequelize.INTEGER,
@@ -275,10 +405,6 @@ module.exports = {
         defaultValue: 0,
       },
       last_revision_note: {
-        type: Sequelize.TEXT,
-        allowNull: true,
-      },
-      reminder_note: {
         type: Sequelize.TEXT,
         allowNull: true,
       },
@@ -292,9 +418,22 @@ module.exports = {
         allowNull: false,
         defaultValue: Sequelize.literal('CURRENT_TIMESTAMP'),
       },
+      deleted_at: {
+        type: Sequelize.DATE,
+        allowNull: true,
+      },
     });
 
-    await queryInterface.createTable('subtasks', {
+    await queryInterface.addIndex('task', ['project_id'], { name: 'idx_task_project_id' });
+    await queryInterface.addIndex('task', ['unit_id'], { name: 'idx_task_unit_id' });
+    await queryInterface.addIndex('task', ['id_prioritas'], { name: 'idx_task_id_prioritas' });
+    await queryInterface.addIndex('task', ['assignee_id'], { name: 'idx_task_assignee_id' });
+    await queryInterface.addIndex('task', ['status'], { name: 'idx_task_status' });
+    await queryInterface.addIndex('task', ['deadline'], { name: 'idx_task_deadline' });
+    await queryInterface.addIndex('task', ['deleted_at'], { name: 'idx_task_deleted_at' });
+
+    // 5. Subtask (Singular)
+    await queryInterface.createTable('subtask', {
       id: {
         type: Sequelize.UUID,
         defaultValue: Sequelize.UUIDV4,
@@ -305,7 +444,7 @@ module.exports = {
         type: Sequelize.UUID,
         allowNull: false,
         references: {
-          model: 'tasks',
+          model: 'task',
           key: 'id',
         },
         onUpdate: 'CASCADE',
@@ -323,24 +462,24 @@ module.exports = {
       sort_order: {
         type: Sequelize.INTEGER,
         allowNull: false,
-        defaultValue: 0,
+        defaultValue: 1,
       },
       created_by: {
-        type: Sequelize.UUID,
+        type: Sequelize.STRING(50),
         allowNull: false,
         references: {
           model: 'users',
-          key: 'id',
+          key: 'id_nik',
         },
         onUpdate: 'CASCADE',
         onDelete: 'RESTRICT',
       },
       completed_by: {
-        type: Sequelize.UUID,
+        type: Sequelize.STRING(50),
         allowNull: true,
         references: {
           model: 'users',
-          key: 'id',
+          key: 'id_nik',
         },
         onUpdate: 'CASCADE',
         onDelete: 'SET NULL',
@@ -361,27 +500,14 @@ module.exports = {
       },
     });
 
-    await queryInterface.addIndex('activity_templates', ['unit_id'], { name: 'idx_activity_templates_unit_id' });
-    await queryInterface.addIndex('projects', ['unit_id'], { name: 'idx_projects_unit_id' });
-    await queryInterface.addIndex('projects', ['status'], { name: 'idx_projects_status' });
-    await queryInterface.addIndex('tasks', ['project_id'], { name: 'idx_tasks_project_id' });
-    await queryInterface.addIndex('tasks', ['unit_id'], { name: 'idx_tasks_unit_id' });
-    await queryInterface.addIndex('tasks', ['assignee_id'], { name: 'idx_tasks_assignee_id' });
-    await queryInterface.addIndex('tasks', ['status'], { name: 'idx_tasks_status' });
-    await queryInterface.addIndex('tasks', ['deadline'], { name: 'idx_tasks_deadline' });
-    await queryInterface.addIndex('subtasks', ['task_id'], { name: 'idx_subtasks_task_id' });
+    await queryInterface.addIndex('subtask', ['task_id'], { name: 'idx_subtask_task_id' });
   },
 
   async down(queryInterface) {
-    await queryInterface.dropTable('subtasks');
-    await queryInterface.dropTable('tasks');
-    await queryInterface.dropTable('projects');
-    await queryInterface.dropTable('activity_templates');
-    await queryInterface.sequelize.query('DROP TYPE IF EXISTS "enum_tasks_status";');
-    await queryInterface.sequelize.query('DROP TYPE IF EXISTS "enum_tasks_priority";');
-    await queryInterface.sequelize.query('DROP TYPE IF EXISTS "enum_tasks_work_mode";');
-    await queryInterface.sequelize.query('DROP TYPE IF EXISTS "enum_projects_status";');
-    await queryInterface.sequelize.query('DROP TYPE IF EXISTS "enum_projects_project_type";');
-    await queryInterface.sequelize.query('DROP TYPE IF EXISTS "enum_activity_templates_frequency";');
+    await queryInterface.dropTable('subtask');
+    await queryInterface.dropTable('task');
+    await queryInterface.dropTable('project');
+    await queryInterface.dropTable('template_kegiatan');
+    await queryInterface.dropTable('prioritas');
   },
 };

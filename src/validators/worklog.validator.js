@@ -2,6 +2,8 @@ const { z } = require('zod');
 const { WORKLOG_APPROVAL_STATUS_LIST } = require('../constants/statuses');
 const {
   uuidSchema,
+  unitIdSchema,
+  nikSchema,
   dateOnlySchema,
   booleanQuerySchema,
   idParamSchema,
@@ -10,10 +12,10 @@ const {
 
 const listWorklogsSchema = {
   query: paginationQuerySchema.extend({
-    unit_id: uuidSchema.optional(),
+    unit_id: unitIdSchema.optional(),
     project_id: uuidSchema.optional(),
     task_id: uuidSchema.optional(),
-    user_id: uuidSchema.optional(),
+    user_id: nikSchema.optional(),
     start_date: dateOnlySchema.optional(),
     end_date: dateOnlySchema.optional(),
     approval_status: z.enum(WORKLOG_APPROVAL_STATUS_LIST).optional(),

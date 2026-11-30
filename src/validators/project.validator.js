@@ -1,7 +1,7 @@
 const { z } = require('zod');
 const { PROJECT_STATUS_LIST, WORK_MODE_LIST } = require('../constants/statuses');
 const {
-  uuidSchema,
+  unitIdSchema,
   dateOnlySchema,
   idParamSchema,
   paginationQuerySchema,
@@ -9,7 +9,7 @@ const {
 
 const listProjectsSchema = {
   query: paginationQuerySchema.extend({
-    unit_id: uuidSchema.optional(),
+    unit_id: unitIdSchema.optional(),
     status: z.enum(PROJECT_STATUS_LIST).optional(),
     project_type: z.enum(WORK_MODE_LIST).optional(),
   }),
@@ -17,7 +17,7 @@ const listProjectsSchema = {
 
 const createProjectSchema = {
   body: z.object({
-    unit_id: uuidSchema.optional(),
+    unit_id: unitIdSchema.optional(),
     name: z.string().trim().min(2).max(180),
     code: z.string().trim().max(60).nullable().optional(),
     description: z.string().trim().max(3000).nullable().optional(),

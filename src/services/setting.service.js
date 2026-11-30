@@ -1,17 +1,18 @@
-const { SystemSetting } = require('../models');
+const { SystemSetting, Role } = require('../models');
 const { recordActivity } = require('./audit.service');
 
 const DEFAULT_WORK_HOURS_POLICY = Object.freeze({
-  standard_daily_minutes: 480, // 8 jam standar
-  max_daily_minutes: 1440, // 24 jam maksimal per hari
-  warn_over_minutes: 480, // Peringatan jika melebihi 8 jam/hari
-  allow_future_worklog_days: 0, // Tidak boleh input tanggal masa depan
+  standard_daily_minutes: 480,
+  max_daily_minutes: 1440,
+  warn_over_minutes: 480,
+  allow_future_worklog_days: 0,
 });
 
 const DEFAULT_ROLE_PERMISSIONS = Object.freeze({
   ADMIN: [
     'workspace:manage',
     'unit:manage',
+    'role:manage',
     'user:manage',
     'template:manage_global',
     'project:manage_all',
@@ -62,7 +63,11 @@ const getWorkHoursPolicy = async () => {
 };
 
 const getAllSettings = async () => {
-  const rows = await SystemSetting.findAll({ order: [['key', 'ASC']] });
+  const [rows, roles] = await Promise.all([
+    SystemSetting.findAll({ order: [['key', 'ASC']] }),
+    Role.findAll({ order: [['id_role', 'ASC']] }),
+  ]);
+
   const map = {};
   for (const row of rows) {
     map[row.key] = {
@@ -84,15 +89,18 @@ const getAllSettings = async () => {
     };
   }
 
-  if (!map.role_permissions) {
-    map.role_permissions = {
-      key: 'role_permissions',
-      value: DEFAULT_ROLE_PERMISSIONS,
-      description: 'Matriks kapabilitas per role',
-      updated_by: null,
-      updated_at: null,
-    };
-  }
+  const rolePermissionsFromDb = roles.reduce((acc, role) => {
+    acc[role.nama_role] = role.izin_akses;
+    return acc;
+  }, {});
+
+  map.role_permissions = {
+    key: 'role_permissions',
+    value: Object.keys(rolePermissionsFromDb).length > 0 ? rolePermissionsFromDb : DEFAULT_ROLE_PERMISSIONS,
+    description: 'Matriks hak akses per role dari tabel roles',
+    updated_by: null,
+    updated_at: null,
+  };
 
   return map;
 };
@@ -126,6 +134,21 @@ const updateSetting = async (key, value, actorId, description = null, ipAddress 
   return record;
 };
 
+const syncRolePermissions = async (payload, actorId, ipAddress = null) => {
+  for (const [namaRole, izinAkses] of Object.entries(payload)) {
+    if (Array.isArray(izinAkses)) {
+      await Role.update({ izin_akses: izinAkses }, { where: { nama_role: namaRole } });
+    }
+  }
+  return updateSetting(
+    'role_permissions',
+    payload,
+    actorId,
+    'Matriks hak akses per role',
+    ipAddress
+  );
+};
+
 module.exports = {
   DEFAULT_WORK_HOURS_POLICY,
   DEFAULT_ROLE_PERMISSIONS,
@@ -133,4 +156,5 @@ module.exports = {
   getWorkHoursPolicy,
   getAllSettings,
   updateSetting,
+  syncRolePermissions,
 };

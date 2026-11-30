@@ -18,8 +18,26 @@ module.exports = (sequelize) => {
         allowNull: true,
       },
       actor_id: {
-        type: DataTypes.UUID,
+        type: DataTypes.STRING(50),
+        allowNull: true,
+      },
+      activity_type: {
+        type: DataTypes.STRING(60),
         allowNull: false,
+        defaultValue: 'PROGRESS_UPDATE',
+      },
+      description: {
+        type: DataTypes.TEXT,
+        allowNull: false,
+      },
+      note: {
+        type: DataTypes.VIRTUAL,
+        get() {
+          return this.getDataValue('description');
+        },
+        set(val) {
+          if (val) this.setDataValue('description', val);
+        },
       },
       previous_status: {
         type: DataTypes.STRING(30),
@@ -27,7 +45,7 @@ module.exports = (sequelize) => {
       },
       new_status: {
         type: DataTypes.STRING(30),
-        allowNull: false,
+        allowNull: true,
       },
       previous_progress: {
         type: DataTypes.INTEGER,
@@ -35,17 +53,39 @@ module.exports = (sequelize) => {
       },
       new_progress: {
         type: DataTypes.INTEGER,
-        allowNull: false,
+        allowNull: true,
       },
-      note: {
-        type: DataTypes.TEXT,
+      old_value: {
+        type: DataTypes.JSONB,
+        allowNull: true,
+      },
+      new_value: {
+        type: DataTypes.JSONB,
+        allowNull: true,
+      },
+      metadata: {
+        type: DataTypes.JSONB,
         allowNull: true,
       },
     },
     {
-      tableName: 'progress_histories',
+      tableName: 'task_history',
       underscored: true,
+      createdAt: 'created_at',
       updatedAt: false,
+      hooks: {
+        beforeValidate: (instance) => {
+          if (!instance.description && instance.note) {
+            instance.description = instance.note;
+          }
+          if (!instance.description) {
+            instance.description = 'Pembaruan progres task';
+          }
+          if (!instance.activity_type) {
+            instance.activity_type = 'PROGRESS_UPDATE';
+          }
+        },
+      },
     }
   );
 

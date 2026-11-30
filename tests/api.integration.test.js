@@ -3,13 +3,16 @@ const app = require('../src/app');
 
 const API = '/api/v1';
 
-const loginAs = async (identifier, password = 'Permata123!') => {
+const loginAs = async (idNik, password = 'Permata123!') => {
   const res = await request(app)
     .post(`${API}/auth/login`)
-    .send({ identifier, password });
+    .send({ id_nik: idNik, password });
   expect(res.status).toBe(200);
   expect(res.body.success).toBe(true);
-  expect(res.body.data.user.password_hash).toBeUndefined();
+  expect(res.body.data.user.password).toBeUndefined();
+  expect(res.body.data.user.email).toBeUndefined();
+  expect(res.body.data.user.role).toBeDefined();
+  expect(Array.isArray(res.body.data.user.role.izin_akses)).toBe(true);
   return res.body.data;
 };
 
@@ -21,11 +24,11 @@ describe('Timesheet Backend API Integration Tests', () => {
   let staffRm1Auth;
 
   beforeAll(async () => {
-    adminAuth = await loginAs('admin');
-    kepalaItAuth = await loginAs('kepala_it');
-    staffIt1Auth = await loginAs('staff_it_1');
-    kepalaRmAuth = await loginAs('kepala_rm');
-    staffRm1Auth = await loginAs('staff_rm_1');
+    adminAuth = await loginAs('100001');
+    kepalaItAuth = await loginAs('100002');
+    staffIt1Auth = await loginAs('100003');
+    kepalaRmAuth = await loginAs('100005');
+    staffRm1Auth = await loginAs('100006');
   });
 
   describe('Health & Auth Flows', () => {
@@ -36,50 +39,137 @@ describe('Timesheet Backend API Integration Tests', () => {
       expect(res.body.data.database).toBe('CONNECTED');
     });
 
-    it('rejects invalid credentials and supports refresh token rotation + reuse detection', async () => {
+    it('supports login strictly by id_nik, refresh token rotation + reuse detection', async () => {
+      const emailLogin = await request(app)
+        .post(`${API}/auth/login`)
+        .send({ id_nik: 'admin@rspermata.local', password: 'Permata123!' });
+      expect(emailLogin.status).toBe(401);
+
       const badLogin = await request(app)
         .post(`${API}/auth/login`)
-        .send({ identifier: 'admin', password: 'wrong-password' });
+        .send({ id_nik: '100001', password: 'wrong-password' });
       expect(badLogin.status).toBe(401);
 
-      const session = await loginAs('staff_it_2');
+      const session = await loginAs('100004');
+      expect(session.user.unit.id_unit).toBe('UNIT-001');
+      expect(session.user.unit.nama_unit).toBe('Teknologi Informasi');
+
       const refresh1 = await request(app)
         .post(`${API}/auth/refresh`)
         .send({ refresh_token: session.refresh_token });
       expect(refresh1.status).toBe(200);
       expect(refresh1.body.data.refresh_token).not.toBe(session.refresh_token);
 
-      // Reuse old rotated token -> must be rejected with 401
       const reuseAttempt = await request(app)
         .post(`${API}/auth/refresh`)
         .send({ refresh_token: session.refresh_token });
       expect(reuseAttempt.status).toBe(401);
       expect(reuseAttempt.body.error.code).toBe('TOKEN_REUSE_DETECTED');
 
-      // New token should also be revoked after reuse detection
       const afterReuse = await request(app)
         .post(`${API}/auth/refresh`)
         .send({ refresh_token: refresh1.body.data.refresh_token });
       expect(afterReuse.status).toBe(401);
     });
 
-    it('allows authenticated user to read and update own profile', async () => {
+    it('allows authenticated user to read and update own profile (nama_karyawan)', async () => {
       const meRes = await request(app)
         .get(`${API}/auth/me`)
         .set('Authorization', `Bearer ${staffIt1Auth.access_token}`);
       expect(meRes.status).toBe(200);
-      expect(meRes.body.data.username).toBe('staff_it_1');
+      expect(meRes.body.data.id_nik).toBe('100003');
+      expect(meRes.body.data.unit.nama_unit).toBe('Teknologi Informasi');
+      expect(meRes.body.data.role.nama_role).toBe('STAFF');
 
       const updRes = await request(app)
         .patch(`${API}/auth/me`)
         .set('Authorization', `Bearer ${staffIt1Auth.access_token}`)
-        .send({ phone: '081299988877' });
+        .send({ nama_karyawan: 'Raka Pratama S.Kom' });
       expect(updRes.status).toBe(200);
-      expect(updRes.body.data.phone).toBe('081299988877');
+      expect(updRes.body.data.nama_karyawan).toBe('Raka Pratama S.Kom');
     });
   });
 
-  describe('RBAC & Cross-Unit Isolation', () => {
+  describe('Prefixed Auto-IDs (UNIT-xxx, ROLE-xxx), Manual id_nik, & RBAC Isolation', () => {
+    it('auto-generates UNIT-004 and ROLE-004 sequences and supports manual id_nik', async () => {
+      const unitRes = await request(app)
+        .post(`${API}/units`)
+        .set('Authorization', `Bearer ${adminAuth.access_token}`)
+        .send({ nama_unit: 'Farmasi Klinis' });
+      expect(unitRes.status).toBe(201);
+      expect(unitRes.body.data.id_unit).toBe('UNIT-004');
+      expect(unitRes.body.data.nama_unit).toBe('Farmasi Klinis');
+
+      const roleRes = await request(app)
+        .post(`${API}/roles`)
+        .set('Authorization', `Bearer ${adminAuth.access_token}`)
+        .send({
+          nama_role: 'SUPERVISOR',
+          izin_akses: ['dashboard:unit', 'report:unit_export'],
+        });
+      expect(roleRes.status).toBe(201);
+      expect(roleRes.body.data.id_role).toBe('ROLE-004');
+      expect(roleRes.body.data.izin_akses).toEqual(['dashboard:unit', 'report:unit_export']);
+
+      const createUserRes = await request(app)
+        .post(`${API}/users`)
+        .set('Authorization', `Bearer ${adminAuth.access_token}`)
+        .send({
+          id_nik: '900123',
+          id_unit: 'UNIT-004',
+          id_role: 'ROLE-003',
+          nama_karyawan: 'Pegawai Baru',
+          password: 'TempPassword123!',
+        });
+      expect(createUserRes.status).toBe(201);
+      expect(createUserRes.body.data.id_nik).toBe('900123');
+      expect(createUserRes.body.data.email).toBeUndefined();
+      expect(createUserRes.body.data.unit.nama_unit).toBe('Farmasi Klinis');
+      expect(createUserRes.body.data.role.nama_role).toBe('STAFF');
+
+      const nikAuth = await loginAs('900123', 'TempPassword123!');
+      expect(nikAuth.user.id_nik).toBe('900123');
+
+      // Creating a user without id_unit must fail (id_unit is NOT NULL)
+      const missingUnitRes = await request(app)
+        .post(`${API}/users`)
+        .set('Authorization', `Bearer ${adminAuth.access_token}`)
+        .send({
+          id_nik: '900124',
+          id_role: 'ROLE-001',
+          nama_karyawan: 'Admin Tanpa Unit',
+          password: 'TempPassword123!',
+        });
+      expect(missingUnitRes.status).toBe(400);
+
+      // Duplicate manual id_nik must conflict
+      const dupRes = await request(app)
+        .post(`${API}/users`)
+        .set('Authorization', `Bearer ${adminAuth.access_token}`)
+        .send({
+          id_nik: '900123',
+          id_unit: 'UNIT-004',
+          id_role: 'ROLE-003',
+          nama_karyawan: 'Duplikat NIK',
+          password: 'TempPassword123!',
+        });
+      expect(dupRes.status).toBe(409);
+
+      // Soft delete (is_active: false -> deleted_at) must immediately revoke token access
+      const deactivateRes = await request(app)
+        .patch(`${API}/users/900123`)
+        .set('Authorization', `Bearer ${adminAuth.access_token}`)
+        .send({ is_active: false });
+      expect(deactivateRes.status).toBe(200);
+      expect(deactivateRes.body.data.deleted_at).not.toBeNull();
+
+      const meBlocked = await request(app)
+        .get(`${API}/auth/me`)
+        .set('Authorization', `Bearer ${nikAuth.access_token}`);
+      expect(meBlocked.status).toBe(403);
+      expect(meBlocked.body.error.code).toBe('ACCOUNT_INACTIVE');
+    });
+
     it('prevents Staff from accessing admin user management or creating projects', async () => {
       const usersRes = await request(app)
         .get(`${API}/users`)
@@ -94,7 +184,6 @@ describe('Timesheet Backend API Integration Tests', () => {
     });
 
     it('prevents Kepala Unit from viewing or modifying another unit projects or tasks', async () => {
-      // RM project ID from seed
       const rmProjRes = await request(app)
         .get(`${API}/projects/55555555-5555-4555-8555-555555555503`)
         .set('Authorization', `Bearer ${kepalaItAuth.access_token}`);
@@ -104,41 +193,6 @@ describe('Timesheet Backend API Integration Tests', () => {
         .get(`${API}/tasks/66666666-6666-4666-8666-666666666603`)
         .set('Authorization', `Bearer ${kepalaItAuth.access_token}`);
       expect(rmTaskRes.status).toBe(403);
-    });
-
-    it('allows Admin to create, deactivate, and reactivate a user and enforces immediate lockout', async () => {
-      const itUnitId = '22222222-2222-4222-8222-222222222201';
-      const createUserRes = await request(app)
-        .post(`${API}/users`)
-        .set('Authorization', `Bearer ${adminAuth.access_token}`)
-        .send({
-          unit_id: itUnitId,
-          username: 'temp_staff_it',
-          email: 'temp.it@rspermata.local',
-          full_name: 'Temp Staff IT',
-          password: 'TempPassword123!',
-          role: 'STAFF',
-          position: 'QA Tester',
-        });
-      expect(createUserRes.status).toBe(201);
-      const userId = createUserRes.body.data.id;
-
-      const tempAuth = await loginAs('temp_staff_it', 'TempPassword123!');
-
-      // Deactivate user
-      const deactivateRes = await request(app)
-        .patch(`${API}/users/${userId}`)
-        .set('Authorization', `Bearer ${adminAuth.access_token}`)
-        .send({ is_active: false });
-      expect(deactivateRes.status).toBe(200);
-      expect(deactivateRes.body.data.is_active).toBe(false);
-
-      // Existing access token must immediately fail
-      const meBlocked = await request(app)
-        .get(`${API}/auth/me`)
-        .set('Authorization', `Bearer ${tempAuth.access_token}`);
-      expect(meBlocked.status).toBe(403);
-      expect(meBlocked.body.error.code).toBe('ACCOUNT_INACTIVE');
     });
   });
 
@@ -167,7 +221,7 @@ describe('Timesheet Backend API Integration Tests', () => {
         .set('Authorization', `Bearer ${kepalaItAuth.access_token}`)
         .send({
           project_id: projectId,
-          assignee_id: staffIt1Auth.user.id,
+          assignee_id: staffIt1Auth.user.id_nik,
           title: 'Sinkronisasi Data Pasien Rawat Jalan',
           description: 'Memastikan mapping data pasien berjalan lintas hari',
           target: '100% endpoint lolos uji',
@@ -192,7 +246,6 @@ describe('Timesheet Backend API Integration Tests', () => {
       expect(toggleRes.status).toBe(200);
       expect(toggleRes.body.data.is_completed).toBe(true);
 
-      // Day 1 worklog (240m) -> auto moves task from DRAFT to IN_PROGRESS
       const wl1 = await request(app)
         .post(`${API}/worklogs`)
         .set('Authorization', `Bearer ${staffIt1Auth.access_token}`)
@@ -209,7 +262,6 @@ describe('Timesheet Backend API Integration Tests', () => {
       expect(wl1.body.data.task.status).toBe('IN_PROGRESS');
       expect(wl1.body.data.task.actual_minutes).toBe(240);
 
-      // Day 2 worklog on SAME task (300m) + warning > 480m on another log on same day
       const wl2 = await request(app)
         .post(`${API}/worklogs`)
         .set('Authorization', `Bearer ${staffIt1Auth.access_token}`)
@@ -236,7 +288,6 @@ describe('Timesheet Backend API Integration Tests', () => {
       expect(wl3Warn.body.meta.daily_total_minutes).toBe(540);
       expect(wl3Warn.body.meta.warnings.length).toBeGreaterThan(0);
 
-      // Exceeding max 1440m on 2026-11-28 must fail with 422
       const wl4Exceed = await request(app)
         .post(`${API}/worklogs`)
         .set('Authorization', `Bearer ${staffIt1Auth.access_token}`)
@@ -250,7 +301,6 @@ describe('Timesheet Backend API Integration Tests', () => {
       expect(wl4Exceed.status).toBe(422);
       expect(wl4Exceed.body.error.code).toBe('DAILY_HOURS_EXCEEDED');
 
-      // Verify persistent task accumulated actual_minutes (240 + 300 + 240 = 780) & ProgressHistory
       const detailRes = await request(app)
         .get(`${API}/tasks/${taskId}`)
         .set('Authorization', `Bearer ${staffIt1Auth.access_token}`);
@@ -261,7 +311,6 @@ describe('Timesheet Backend API Integration Tests', () => {
     });
 
     it('handles Submitted -> Approved -> Revision -> Resubmit -> Approved workflow', async () => {
-      // Staff submits task
       const submitRes = await request(app)
         .patch(`${API}/tasks/${taskId}/status`)
         .set('Authorization', `Bearer ${staffIt1Auth.access_token}`)
@@ -273,30 +322,26 @@ describe('Timesheet Backend API Integration Tests', () => {
       expect(submitRes.status).toBe(200);
       expect(submitRes.body.data.status).toBe('SUBMITTED');
 
-      // Staff cannot approve own task
       const selfApproveRes = await request(app)
         .patch(`${API}/tasks/${taskId}/status`)
         .set('Authorization', `Bearer ${staffIt1Auth.access_token}`)
         .send({ status: 'APPROVED' });
       expect(selfApproveRes.status).toBe(403);
 
-      // Other unit Kepala Unit cannot approve
       const crossApproveRes = await request(app)
         .patch(`${API}/tasks/${taskId}/status`)
         .set('Authorization', `Bearer ${kepalaRmAuth.access_token}`)
         .send({ status: 'APPROVED' });
       expect(crossApproveRes.status).toBe(403);
 
-      // IT Kepala Unit approves
       const approveRes = await request(app)
         .patch(`${API}/tasks/${taskId}/status`)
         .set('Authorization', `Bearer ${kepalaItAuth.access_token}`)
         .send({ status: 'APPROVED', note: 'Bagus, siap deploy' });
       expect(approveRes.status).toBe(200);
       expect(approveRes.body.data.status).toBe('APPROVED');
-      expect(approveRes.body.data.approved_by).toBe(kepalaItAuth.user.id);
+      expect(approveRes.body.data.approved_by).toBe(kepalaItAuth.user.id_nik);
 
-      // Reopen APPROVED -> REVISION requires note
       const revNoNote = await request(app)
         .patch(`${API}/tasks/${taskId}/status`)
         .set('Authorization', `Bearer ${kepalaItAuth.access_token}`)
@@ -311,14 +356,12 @@ describe('Timesheet Backend API Integration Tests', () => {
       expect(revRes.body.data.status).toBe('REVISION');
       expect(revRes.body.data.revision_count).toBe(1);
 
-      // Appears in Staff /tasks/revisions
       const revListRes = await request(app)
         .get(`${API}/tasks/revisions`)
         .set('Authorization', `Bearer ${staffIt1Auth.access_token}`);
       expect(revListRes.status).toBe(200);
       expect(revListRes.body.data.some((t) => t.id === taskId)).toBe(true);
 
-      // Staff fixes and resubmits, Kepala Unit approves again
       const resubmitRes = await request(app)
         .patch(`${API}/tasks/${taskId}/status`)
         .set('Authorization', `Bearer ${staffIt1Auth.access_token}`)
@@ -347,7 +390,6 @@ describe('Timesheet Backend API Integration Tests', () => {
       expect(tplTaskRes.body.data.work_mode).toBe('ROUTINE');
       const routineTaskId = tplTaskRes.body.data.id;
 
-      // Upload valid txt attachment
       const uploadRes = await request(app)
         .post(`${API}/tasks/${routineTaskId}/attachments`)
         .set('Authorization', `Bearer ${staffIt1Auth.access_token}`)
@@ -358,7 +400,6 @@ describe('Timesheet Backend API Integration Tests', () => {
       expect(uploadRes.status).toBe(201);
       const attachmentId = uploadRes.body.data.id;
 
-      // Reject unsupported file extension
       const badUpload = await request(app)
         .post(`${API}/tasks/${routineTaskId}/attachments`)
         .set('Authorization', `Bearer ${staffIt1Auth.access_token}`)
@@ -368,13 +409,11 @@ describe('Timesheet Backend API Integration Tests', () => {
         });
       expect(badUpload.status).toBe(400);
 
-      // Download attachment as same unit Kepala Unit
       const downloadRes = await request(app)
         .get(`${API}/tasks/${routineTaskId}/attachments/${attachmentId}/download`)
         .set('Authorization', `Bearer ${kepalaItAuth.access_token}`);
       expect(downloadRes.status).toBe(200);
 
-      // Cross-unit download blocked
       const crossDownload = await request(app)
         .get(`${API}/tasks/${routineTaskId}/attachments/${attachmentId}/download`)
         .set('Authorization', `Bearer ${kepalaRmAuth.access_token}`);
@@ -393,22 +432,50 @@ describe('Timesheet Backend API Integration Tests', () => {
         .get(`${API}/dashboard/summary?date=2026-11-28`)
         .set('Authorization', `Bearer ${staffRm1Auth.access_token}`);
       expect(staffDash.status).toBe(200);
-      expect(staffDash.body.data.scope.user_id).toBe(staffRm1Auth.user.id);
+      expect(staffDash.body.data.scope.user_id).toBe(staffRm1Auth.user.id_nik);
       expect(staffDash.body.data.missing_worklog_users).toHaveLength(0);
 
       const compRes = await request(app)
         .get(`${API}/reports/worklog-completeness?start_date=2026-11-25&end_date=2026-11-28`)
         .set('Authorization', `Bearer ${kepalaItAuth.access_token}`);
       expect(compRes.status).toBe(200);
-      expect(compRes.body.data.items.every((u) => u.unit.id === kepalaItAuth.user.unit_id)).toBe(true);
+      expect(compRes.body.data.items.every((u) => u.unit.id_unit === kepalaItAuth.user.id_unit)).toBe(true);
 
       const csvRes = await request(app)
         .get(`${API}/reports/export?type=worklogs&format=csv&start_date=2026-11-25&end_date=2026-11-28`)
         .set('Authorization', `Bearer ${kepalaItAuth.access_token}`);
       expect(csvRes.status).toBe(200);
       expect(csvRes.headers['content-type']).toContain('text/csv');
-      expect(csvRes.text).toContain('Tanggal');
+      expect(csvRes.text).toContain('NIK');
       expect(csvRes.text).toContain('Durasi (Menit)');
+    });
+  });
+
+  describe('Prioritas & Notifications', () => {
+    it('GET /prioritas returns active priority master data (P-01 to P-04)', async () => {
+      const res = await request(app)
+        .get(`${API}/prioritas`)
+        .set('Authorization', `Bearer ${staffIt1Auth.access_token}`);
+      expect(res.status).toBe(200);
+      expect(res.body.success).toBe(true);
+      expect(res.body.data.length).toBeGreaterThanOrEqual(4);
+      expect(res.body.data[0].id_prioritas).toBe('P-01');
+      expect(res.body.data[0].nama_prioritas).toBe('Kritis');
+    });
+
+    it('GET /notifications and mark as read works for user', async () => {
+      const notifRes = await request(app)
+        .get(`${API}/notifications`)
+        .set('Authorization', `Bearer ${staffIt1Auth.access_token}`);
+      expect(notifRes.status).toBe(200);
+      expect(notifRes.body.success).toBe(true);
+      expect(Array.isArray(notifRes.body.data)).toBe(true);
+
+      const readAllRes = await request(app)
+        .patch(`${API}/notifications/read-all`)
+        .set('Authorization', `Bearer ${staffIt1Auth.access_token}`);
+      expect(readAllRes.status).toBe(200);
+      expect(readAllRes.body.success).toBe(true);
     });
   });
 });

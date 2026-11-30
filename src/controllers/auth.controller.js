@@ -3,9 +3,9 @@ const { sendSuccess } = require('../utils/response');
 const authService = require('../services/auth.service');
 
 const login = asyncHandler(async (req, res) => {
-  const identifier = req.body.identifier || req.body.username || req.body.email;
+  const idNik = req.body.id_nik || req.body.identifier;
   const result = await authService.login({
-    identifier,
+    idNik,
     password: req.body.password,
     userAgent: req.get('user-agent'),
     ipAddress: req.ip,
@@ -33,7 +33,7 @@ const refresh = asyncHandler(async (req, res) => {
 const logout = asyncHandler(async (req, res) => {
   await authService.logout({
     refreshToken: req.body.refresh_token,
-    userId: req.user?.id || null,
+    userId: req.user?.id_nik || null,
     ipAddress: req.ip,
   });
 
@@ -43,21 +43,21 @@ const logout = asyncHandler(async (req, res) => {
 });
 
 const logoutAll = asyncHandler(async (req, res) => {
-  await authService.logoutAll(req.user.id, req.ip);
+  await authService.logoutAll(req.user.id_nik, req.ip);
   return sendSuccess(res, {
     message: 'Semua sesi aktif berhasil diakhiri',
   });
 });
 
 const getMe = asyncHandler(async (req, res) => {
-  const user = await authService.getProfile(req.user.id);
+  const user = await authService.getProfile(req.user.id_nik);
   return sendSuccess(res, {
     data: user,
   });
 });
 
 const updateMe = asyncHandler(async (req, res) => {
-  const user = await authService.updateProfile(req.user.id, req.body, req.ip);
+  const user = await authService.updateProfile(req.user.id_nik, req.body, req.ip);
   return sendSuccess(res, {
     message: 'Profil berhasil diperbarui',
     data: user,
@@ -65,7 +65,7 @@ const updateMe = asyncHandler(async (req, res) => {
 });
 
 const changePassword = asyncHandler(async (req, res) => {
-  await authService.changePassword(req.user.id, req.body, req.ip);
+  await authService.changePassword(req.user.id_nik, req.body, req.ip);
   return sendSuccess(res, {
     message: 'Kata sandi berhasil diubah. Silakan login kembali jika diperlukan.',
   });

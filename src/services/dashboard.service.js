@@ -1,6 +1,6 @@
 const { Op } = require('sequelize');
-const { sequelize, Unit, User, Project, Task, Worklog } = require('../models');
-const { ROLES } = require('../constants/roles');
+const { sequelize, Unit, User, Role, Project, Task, Worklog } = require('../models');
+const { ROLES, getRoleName } = require('../constants/roles');
 const { TASK_STATUS, PROJECT_STATUS } = require('../constants/statuses');
 const { resolveUnitScope } = require('../middleware/authorize');
 const {
@@ -11,6 +11,7 @@ const {
 } = require('../utils/date');
 
 const getSummary = async (query, actor) => {
+  const actorRole = getRoleName(actor);
   const scopedUnitId = resolveUnitScope(actor, query.unit_id);
   const targetDate = query.date || getTodayJakarta();
   const weekRange = getWeekRangeJakarta(targetDate);
@@ -31,13 +32,19 @@ const getSummary = async (query, actor) => {
     taskWhere.project_id = query.project_id;
   }
 
-  if (actor.role === ROLES.STAFF) {
-    taskWhere[Op.or] = [{ assignee_id: actor.id }, { created_by: actor.id }];
-    worklogWhere.user_id = actor.id;
+  if (actorRole === ROLES.STAFF) {
+    taskWhere[Op.or] = [{ assignee_id: actor.id_nik }, { created_by: actor.id_nik }];
+    worklogWhere.user_id = actor.id_nik;
   } else if (query.user_id) {
     taskWhere.assignee_id = query.user_id;
     worklogWhere.user_id = query.user_id;
   }
+
+  const taskDetailInclude = [
+    { model: Project, as: 'project', attributes: ['id', 'name'] },
+    { model: Unit, as: 'unit', attributes: ['id_unit', 'nama_unit'] },
+    { model: User, as: 'assignee', attributes: ['id_nik', 'nama_karyawan'] },
+  ];
 
   const [
     activeUnitsCount,
@@ -51,12 +58,12 @@ const getSummary = async (query, actor) => {
     weekMinutesRow,
     monthMinutesRow,
   ] = await Promise.all([
-    actor.role === ROLES.ADMIN
-      ? Unit.count({ where: { is_active: true, ...(scopedUnitId ? { id: scopedUnitId } : {}) } })
+    actorRole === ROLES.ADMIN
+      ? Unit.count({ where: scopedUnitId ? { id_unit: scopedUnitId } : {} })
       : Promise.resolve(1),
-    actor.role === ROLES.STAFF
+    actorRole === ROLES.STAFF
       ? Promise.resolve(1)
-      : User.count({ where: { is_active: true, ...(scopedUnitId ? { unit_id: scopedUnitId } : {}) } }),
+      : User.count({ where: scopedUnitId ? { id_unit: scopedUnitId } : {} }),
     Project.count({
       where: {
         ...projectWhere,
@@ -75,11 +82,7 @@ const getSummary = async (query, actor) => {
         deadline: { [Op.lt]: targetDate },
         status: { [Op.ne]: TASK_STATUS.APPROVED },
       },
-      include: [
-        { model: Project, as: 'project', attributes: ['id', 'name'] },
-        { model: Unit, as: 'unit', attributes: ['id', 'name', 'code'] },
-        { model: User, as: 'assignee', attributes: ['id', 'username', 'full_name'] },
-      ],
+      include: taskDetailInclude,
       order: [['deadline', 'ASC']],
       limit: 10,
     }),
@@ -89,11 +92,7 @@ const getSummary = async (query, actor) => {
         deadline: { [Op.gte]: targetDate, [Op.lte]: dueSoonLimit },
         status: { [Op.ne]: TASK_STATUS.APPROVED },
       },
-      include: [
-        { model: Project, as: 'project', attributes: ['id', 'name'] },
-        { model: Unit, as: 'unit', attributes: ['id', 'name', 'code'] },
-        { model: User, as: 'assignee', attributes: ['id', 'username', 'full_name'] },
-      ],
+      include: taskDetailInclude,
       order: [['deadline', 'ASC']],
       limit: 10,
     }),
@@ -102,11 +101,7 @@ const getSummary = async (query, actor) => {
         ...taskWhere,
         status: TASK_STATUS.REVISION,
       },
-      include: [
-        { model: Project, as: 'project', attributes: ['id', 'name'] },
-        { model: Unit, as: 'unit', attributes: ['id', 'name', 'code'] },
-        { model: User, as: 'assignee', attributes: ['id', 'username', 'full_name'] },
-      ],
+      include: taskDetailInclude,
       order: [['updated_at', 'DESC']],
       limit: 10,
     }),
@@ -142,19 +137,25 @@ const getSummary = async (query, actor) => {
   }
 
   let missingWorklogUsers = [];
-  if (actor.role !== ROLES.STAFF) {
-    const memberWhere = {
-      is_active: true,
-      role: { [Op.in]: [ROLES.STAFF, ROLES.KEPALA_UNIT] },
-    };
-    if (scopedUnitId) memberWhere.unit_id = scopedUnitId;
+  if (actorRole !== ROLES.STAFF) {
+    const memberWhere = {};
+    if (scopedUnitId) memberWhere.id_unit = scopedUnitId;
 
     const [members, loggedUsers] = await Promise.all([
       User.findAll({
         where: memberWhere,
-        attributes: ['id', 'username', 'full_name', 'role', 'unit_id'],
-        include: [{ model: Unit, as: 'unit', attributes: ['id', 'name', 'code'] }],
-        order: [['full_name', 'ASC']],
+        attributes: ['id_nik', 'nama_karyawan', 'id_role', 'id_unit'],
+        include: [
+          { model: Unit, as: 'unit', attributes: ['id_unit', 'nama_unit'] },
+          {
+            model: Role,
+            as: 'role',
+            attributes: ['id_role', 'nama_role'],
+            where: { nama_role: { [Op.in]: [ROLES.STAFF, ROLES.KEPALA_UNIT] } },
+            required: true,
+          },
+        ],
+        order: [['nama_karyawan', 'ASC']],
       }),
       Worklog.findAll({
         attributes: [[sequelize.fn('DISTINCT', sequelize.col('user_id')), 'user_id']],
@@ -167,15 +168,15 @@ const getSummary = async (query, actor) => {
     ]);
 
     const loggedSet = new Set(loggedUsers.map((u) => u.user_id));
-    missingWorklogUsers = members.filter((m) => !loggedSet.has(m.id));
+    missingWorklogUsers = members.filter((m) => !loggedSet.has(m.id_nik));
   }
 
   return {
     reference_date: targetDate,
     scope: {
-      role: actor.role,
+      role: actorRole,
       unit_id: scopedUnitId,
-      user_id: actor.role === ROLES.STAFF ? actor.id : query.user_id || null,
+      user_id: actorRole === ROLES.STAFF ? actor.id_nik : query.user_id || null,
     },
     totals: {
       active_units: activeUnitsCount,
