@@ -3,7 +3,7 @@
 const bcrypt = require('bcryptjs');
 
 const IDS = {
-  WORKSPACE_RSPC: '11111111-1111-4111-8111-111111111101',
+  WORKSPACE_RSPC: 'WS2611300001',
 
   ROLE_ADMIN: 'ROLE-001',
   ROLE_KEPALA_UNIT: 'ROLE-002',
@@ -21,23 +21,31 @@ const IDS = {
   NIK_STAFF_RM_1: '100006',
   NIK_KEPALA_PUSDATA: '100007',
 
-  TPL_GLOBAL_DAILY: '44444444-4444-4444-8444-444444444401',
-  TPL_IT_BACKUP: '44444444-4444-4444-8444-444444444402',
-  TPL_RM_VERIF: '44444444-4444-4444-8444-444444444403',
+  TPL_GLOBAL_DAILY: 'TPL2611300001',
+  TPL_IT_BACKUP: 'TPL2611300002',
+  TPL_RM_VERIF: 'TPL2611300003',
 
-  PROJ_IT_TIMESHEET: '55555555-5555-4555-8555-555555555501',
-  PROJ_IT_ROUTINE: '55555555-5555-4555-8555-555555555502',
-  PROJ_RM_AUDIT: '55555555-5555-4555-8555-555555555503',
+  PROJ_IT_TIMESHEET: 'PRJ2611300001',
+  PROJ_IT_ROUTINE: 'PRJ2611300002',
+  PROJ_RM_AUDIT: 'PRJ2611300003',
 
-  TASK_IT_DASHBOARD: '66666666-6666-4666-8666-666666666601',
-  TASK_IT_BACKUP: '66666666-6666-4666-8666-666666666602',
-  TASK_RM_KLPCM: '66666666-6666-4666-8666-666666666603',
+  TASK_IT_DASHBOARD: 'TSK2611300001',
+  TASK_IT_BACKUP: 'TSK2611300002',
+  TASK_RM_KLPCM: 'TSK2611300003',
 
-  SUBTASK_1: '77777777-7777-4777-8777-777777777701',
-  SUBTASK_2: '77777777-7777-4777-8777-777777777702',
+  SUBTASK_1: 'SUB2611300001',
+  SUBTASK_2: 'SUB2611300002',
 
-  WORKLOG_1: '88888888-8888-4888-8888-888888888801',
-  WORKLOG_2: '88888888-8888-4888-8888-888888888802',
+  WORKLOG_1: 'WL2611300001',
+  WORKLOG_2: 'WL2611300002',
+
+  HIST_1: 'HIST2611300001',
+  HIST_2: 'HIST2611300002',
+
+  CMT_1: 'CMT2611300001',
+
+  NTF_1: 'NTF2611300001',
+  NTF_2: 'NTF2611300002',
 };
 
 module.exports = {
@@ -477,7 +485,7 @@ module.exports = {
     // 10. Task History
     await queryInterface.bulkInsert('task_history', [
       {
-        id: '99999999-9999-4999-8999-999999999901',
+        id: IDS.HIST_1,
         task_id: IDS.TASK_IT_DASHBOARD,
         worklog_id: IDS.WORKLOG_1,
         actor_id: IDS.NIK_STAFF_IT_1,
@@ -493,7 +501,7 @@ module.exports = {
         created_at: now,
       },
       {
-        id: '99999999-9999-4999-8999-999999999902',
+        id: IDS.HIST_2,
         task_id: IDS.TASK_IT_BACKUP,
         worklog_id: IDS.WORKLOG_2,
         actor_id: IDS.NIK_KEPALA_IT,
@@ -513,7 +521,7 @@ module.exports = {
     // 11. Task Comment
     await queryInterface.bulkInsert('task_comment', [
       {
-        id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaa01',
+        id: IDS.CMT_1,
         task_id: IDS.TASK_IT_DASHBOARD,
         user_id: IDS.NIK_KEPALA_IT,
         comment: 'Mohon pastikan filter berdasarkan tanggal dan status task dapat merespons di bawah 200ms.',
@@ -526,7 +534,7 @@ module.exports = {
     // 12. Notifications (Awal)
     await queryInterface.bulkInsert('notifications', [
       {
-        id_notification: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbb01',
+        id_notification: IDS.NTF_1,
         id_nik: IDS.NIK_STAFF_IT_1,
         id_task: IDS.TASK_IT_DASHBOARD,
         title: 'Penugasan Tugas Baru',
@@ -537,7 +545,7 @@ module.exports = {
         updated_at: now,
       },
       {
-        id_notification: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbb02',
+        id_notification: IDS.NTF_2,
         id_nik: IDS.NIK_KEPALA_RM,
         id_task: IDS.TASK_RM_KLPCM,
         title: 'Tugas Memerlukan Review',

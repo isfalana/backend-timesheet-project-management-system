@@ -5,13 +5,13 @@ module.exports = {
     // 1. Worklog (Singular)
     await queryInterface.createTable('worklog', {
       id: {
-        type: Sequelize.UUID,
-        defaultValue: Sequelize.UUIDV4,
+        type: Sequelize.STRING(32),
+        defaultValue: Sequelize.literal("generate_dated_id('WL', 'worklog', 'id')"),
         primaryKey: true,
         allowNull: false,
       },
       task_id: {
-        type: Sequelize.UUID,
+        type: Sequelize.STRING(32),
         allowNull: false,
         references: {
           model: 'task',
@@ -113,13 +113,13 @@ module.exports = {
     // 2. Task History / Progress History (Mirip laporan_history)
     await queryInterface.createTable('task_history', {
       id: {
-        type: Sequelize.UUID,
-        defaultValue: Sequelize.UUIDV4,
+        type: Sequelize.STRING(32),
+        defaultValue: Sequelize.literal("generate_dated_id('HIST', 'task_history', 'id')"),
         primaryKey: true,
         allowNull: false,
       },
       task_id: {
-        type: Sequelize.UUID,
+        type: Sequelize.STRING(32),
         allowNull: false,
         references: {
           model: 'task',
@@ -129,7 +129,7 @@ module.exports = {
         onDelete: 'CASCADE',
       },
       worklog_id: {
-        type: Sequelize.UUID,
+        type: Sequelize.STRING(32),
         allowNull: true,
         references: {
           model: 'worklog',
@@ -198,13 +198,13 @@ module.exports = {
     // 3. Task Comment (Catatan / Kendala / Catatan Revisi)
     await queryInterface.createTable('task_comment', {
       id: {
-        type: Sequelize.UUID,
-        defaultValue: Sequelize.UUIDV4,
+        type: Sequelize.STRING(32),
+        defaultValue: Sequelize.literal("generate_dated_id('CMT', 'task_comment', 'id')"),
         primaryKey: true,
         allowNull: false,
       },
       task_id: {
-        type: Sequelize.UUID,
+        type: Sequelize.STRING(32),
         allowNull: false,
         references: {
           model: 'task',
@@ -253,13 +253,13 @@ module.exports = {
     // 4. Task Attachment (Evidence / Lampiran Bukti)
     await queryInterface.createTable('task_attachment', {
       id: {
-        type: Sequelize.UUID,
-        defaultValue: Sequelize.UUIDV4,
+        type: Sequelize.STRING(32),
+        defaultValue: Sequelize.literal("generate_dated_id('ATT', 'task_attachment', 'id')"),
         primaryKey: true,
         allowNull: false,
       },
       task_id: {
-        type: Sequelize.UUID,
+        type: Sequelize.STRING(32),
         allowNull: false,
         references: {
           model: 'task',
@@ -269,7 +269,7 @@ module.exports = {
         onDelete: 'CASCADE',
       },
       worklog_id: {
-        type: Sequelize.UUID,
+        type: Sequelize.STRING(32),
         allowNull: true,
         references: {
           model: 'worklog',
@@ -316,8 +316,8 @@ module.exports = {
     // 5. Notifications (Aligned with Aplikasi Laporan)
     await queryInterface.createTable('notifications', {
       id_notification: {
-        type: Sequelize.UUID,
-        defaultValue: Sequelize.UUIDV4,
+        type: Sequelize.STRING(32),
+        defaultValue: Sequelize.literal("generate_dated_id('NTF', 'notifications', 'id_notification')"),
         primaryKey: true,
         allowNull: false,
       },
@@ -332,7 +332,7 @@ module.exports = {
         onDelete: 'CASCADE',
       },
       id_task: {
-        type: Sequelize.UUID,
+        type: Sequelize.STRING(32),
         allowNull: true,
         references: {
           model: 'task',

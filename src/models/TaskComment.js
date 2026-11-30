@@ -5,12 +5,12 @@ module.exports = (sequelize) => {
     'TaskComment',
     {
       id: {
-        type: DataTypes.UUID,
-        defaultValue: DataTypes.UUIDV4,
+        type: DataTypes.STRING(32),
+        defaultValue: sequelize.literal("generate_dated_id('CMT', 'task_comment', 'id')"),
         primaryKey: true,
       },
       task_id: {
-        type: DataTypes.UUID,
+        type: DataTypes.STRING(32),
         allowNull: false,
       },
       user_id: {

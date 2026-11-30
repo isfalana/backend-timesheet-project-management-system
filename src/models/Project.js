@@ -5,8 +5,8 @@ module.exports = (sequelize) => {
     'Project',
     {
       id: {
-        type: DataTypes.UUID,
-        defaultValue: DataTypes.UUIDV4,
+        type: DataTypes.STRING(32),
+        defaultValue: sequelize.literal("generate_dated_id('PRJ', 'project', 'id')"),
         primaryKey: true,
       },
       unit_id: {

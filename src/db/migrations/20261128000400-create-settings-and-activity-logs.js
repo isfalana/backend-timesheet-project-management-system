@@ -40,8 +40,8 @@ module.exports = {
 
     await queryInterface.createTable('activity_logs', {
       id: {
-        type: Sequelize.UUID,
-        defaultValue: Sequelize.UUIDV4,
+        type: Sequelize.STRING(32),
+        defaultValue: Sequelize.literal("generate_dated_id('LOG', 'activity_logs', 'id')"),
         primaryKey: true,
         allowNull: false,
       },

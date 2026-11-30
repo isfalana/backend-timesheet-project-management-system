@@ -5,8 +5,8 @@ module.exports = (sequelize) => {
     'RefreshToken',
     {
       id_session: {
-        type: DataTypes.UUID,
-        defaultValue: DataTypes.UUIDV4,
+        type: DataTypes.STRING(32),
+        defaultValue: sequelize.literal("generate_dated_id('SESS', 'user_sessions', 'id_session')"),
         primaryKey: true,
       },
       id: {
@@ -53,7 +53,7 @@ module.exports = (sequelize) => {
         allowNull: true,
       },
       replaced_by_token_id: {
-        type: DataTypes.UUID,
+        type: DataTypes.STRING(32),
         allowNull: true,
       },
     },

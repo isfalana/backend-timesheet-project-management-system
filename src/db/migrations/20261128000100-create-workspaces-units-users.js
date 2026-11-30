@@ -19,11 +19,36 @@ module.exports = {
       $$ LANGUAGE plpgsql;
     `);
 
+    await queryInterface.sequelize.query(`
+      CREATE OR REPLACE FUNCTION generate_dated_id(p_prefix text, p_table text, p_column text)
+      RETURNS text AS $$
+      DECLARE
+        v_date text;
+        v_prefix_date text;
+        v_last_id text;
+        v_next_seq int;
+        v_sql text;
+      BEGIN
+        v_date := to_char(CURRENT_DATE, 'YYMMDD');
+        v_prefix_date := p_prefix || v_date;
+        v_sql := format('SELECT %I::text FROM %I WHERE %I::text LIKE %L ORDER BY %I DESC LIMIT 1',
+                        p_column, p_table, p_column, v_prefix_date || '%', p_column);
+        EXECUTE v_sql INTO v_last_id;
+        IF v_last_id IS NULL THEN
+          v_next_seq := 1;
+        ELSE
+          v_next_seq := substring(v_last_id from length(v_prefix_date) + 1)::int + 1;
+        END IF;
+        RETURN v_prefix_date || lpad(v_next_seq::text, 4, '0');
+      END;
+      $$ LANGUAGE plpgsql;
+    `);
+
     // 1. Workspace
     await queryInterface.createTable('workspace', {
       id: {
-        type: Sequelize.UUID,
-        defaultValue: Sequelize.UUIDV4,
+        type: Sequelize.STRING(32),
+        defaultValue: Sequelize.literal("generate_dated_id('WS', 'workspace', 'id')"),
         primaryKey: true,
         allowNull: false,
       },
@@ -112,7 +137,7 @@ module.exports = {
         defaultValue: Sequelize.literal("generate_prefixed_id('UNIT-', 'seq_unit_id')"),
       },
       workspace_id: {
-        type: Sequelize.UUID,
+        type: Sequelize.STRING(32),
         allowNull: false,
         references: {
           model: 'workspace',
@@ -230,8 +255,8 @@ module.exports = {
     // 5. User Sessions (Refresh Tokens)
     await queryInterface.createTable('user_sessions', {
       id_session: {
-        type: Sequelize.UUID,
-        defaultValue: Sequelize.UUIDV4,
+        type: Sequelize.STRING(32),
+        defaultValue: Sequelize.literal("generate_dated_id('SESS', 'user_sessions', 'id_session')"),
         primaryKey: true,
         allowNull: false,
       },
@@ -270,7 +295,7 @@ module.exports = {
         allowNull: true,
       },
       replaced_by_token_id: {
-        type: Sequelize.UUID,
+        type: Sequelize.STRING(32),
         allowNull: true,
       },
       created_at: {
@@ -295,8 +320,8 @@ module.exports = {
     // 6. User FCM Tokens
     await queryInterface.createTable('user_fcm_tokens', {
       id_fcm: {
-        type: Sequelize.UUID,
-        defaultValue: Sequelize.UUIDV4,
+        type: Sequelize.STRING(32),
+        defaultValue: Sequelize.literal("generate_dated_id('FCM', 'user_fcm_tokens', 'id_fcm')"),
         primaryKey: true,
         allowNull: false,
       },
@@ -357,6 +382,7 @@ module.exports = {
     await queryInterface.dropTable('unit');
     await queryInterface.dropTable('role');
     await queryInterface.dropTable('workspace');
+    await queryInterface.sequelize.query('DROP FUNCTION IF EXISTS generate_dated_id(text, text, text);');
     await queryInterface.sequelize.query('DROP FUNCTION IF EXISTS generate_prefixed_id(text, text);');
     await queryInterface.sequelize.query('DROP SEQUENCE IF EXISTS seq_unit_id;');
     await queryInterface.sequelize.query('DROP SEQUENCE IF EXISTS seq_role_id;');

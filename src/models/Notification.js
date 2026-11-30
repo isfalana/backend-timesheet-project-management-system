@@ -5,8 +5,8 @@ module.exports = (sequelize) => {
     'Notification',
     {
       id_notification: {
-        type: DataTypes.UUID,
-        defaultValue: DataTypes.UUIDV4,
+        type: DataTypes.STRING(32),
+        defaultValue: sequelize.literal("generate_dated_id('NTF', 'notifications', 'id_notification')"),
         primaryKey: true,
       },
       id_nik: {
@@ -14,7 +14,7 @@ module.exports = (sequelize) => {
         allowNull: false,
       },
       id_task: {
-        type: DataTypes.UUID,
+        type: DataTypes.STRING(32),
         allowNull: true,
       },
       title: {

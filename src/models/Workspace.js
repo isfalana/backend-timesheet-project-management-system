@@ -5,8 +5,8 @@ module.exports = (sequelize) => {
     'Workspace',
     {
       id: {
-        type: DataTypes.UUID,
-        defaultValue: DataTypes.UUIDV4,
+        type: DataTypes.STRING(32),
+        defaultValue: sequelize.literal("generate_dated_id('WS', 'workspace', 'id')"),
         primaryKey: true,
       },
       name: {

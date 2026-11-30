@@ -1,6 +1,11 @@
 const { z } = require('zod');
 
-const uuidSchema = z.string().uuid('Format UUID tidak valid');
+const uuidSchema = z
+  .string()
+  .trim()
+  .min(3, 'Format ID tidak valid')
+  .max(64, 'Format ID terlalu panjang')
+  .regex(/^[a-zA-Z0-9._-]+$/, 'Format ID tidak valid');
 const unitIdSchema = z.string().trim().min(1, 'id_unit wajib diisi').max(20, 'id_unit maksimal 20 karakter');
 const roleIdSchema = z.string().trim().min(1, 'id_role wajib diisi').max(20, 'id_role maksimal 20 karakter');
 const nikSchema = z
