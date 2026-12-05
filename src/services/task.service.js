@@ -29,6 +29,7 @@ const { getTodayJakarta, addDaysToDateString } = require('../utils/date');
 const { uploadRoot } = require('../middleware/upload');
 const { recordActivity } = require('./audit.service');
 const { createNotification } = require('./notification.service');
+const { getSubtaskProgress } = require('./subtask-progress.service');
 
 const TASK_LIST_INCLUDE = [
   { model: Project, as: 'project', attributes: ['id', 'name', 'code', 'project_type'] },
@@ -36,13 +37,18 @@ const TASK_LIST_INCLUDE = [
   { model: User, as: 'assignee', attributes: ['id_nik', 'nama_karyawan', 'id_role'] },
   { model: User, as: 'creator', attributes: ['id_nik', 'nama_karyawan'] },
   { model: Prioritas, as: 'prioritasDetail', attributes: ['id_prioritas', 'nama_prioritas', 'urutan', 'batas_sisa_hari'] },
+  {
+    model: Subtask,
+    as: 'subtasks',
+    separate: true,
+    order: [['sort_order', 'ASC'], ['created_at', 'ASC']],
+  },
 ];
 
 const TASK_DETAIL_INCLUDE = [
   ...TASK_LIST_INCLUDE,
   { model: User, as: 'approver', attributes: ['id_nik', 'nama_karyawan'] },
   { model: ActivityTemplate, as: 'template', attributes: ['id', 'name', 'frequency'] },
-  { model: Subtask, as: 'subtasks', separate: true, order: [['sort_order', 'ASC'], ['created_at', 'ASC']] },
   {
     model: Worklog,
     as: 'worklogs',
@@ -113,6 +119,40 @@ const assertTaskAccess = (task, actor, { write = false, review = false } = {}) =
       throw ApiError.forbidden('Task yang sudah disetujui tidak dapat diubah kecuali dibuka kembali ke Revisi oleh Kepala Unit');
     }
   }
+};
+
+const syncSubtaskProgress = async (
+  task,
+  actorId,
+  transaction,
+  note,
+  { recordUnchanged = false } = {},
+) => {
+  const nextProgress = await getSubtaskProgress(task.id, transaction);
+  if (nextProgress === null) return null;
+
+  const previousProgress = Number(task.progress_percent || 0);
+  if (nextProgress !== previousProgress) {
+    await task.update({ progress_percent: nextProgress }, { transaction });
+  }
+
+  if (nextProgress !== previousProgress || recordUnchanged) {
+    await ProgressHistory.create(
+      {
+        task_id: task.id,
+        actor_id: actorId,
+        activity_type: 'SUBTASK_PROGRESS',
+        previous_status: task.status,
+        new_status: task.status,
+        previous_progress: previousProgress,
+        new_progress: nextProgress,
+        note,
+      },
+      { transaction }
+    );
+  }
+
+  return nextProgress;
 };
 
 const buildTaskListWhere = (query, actor) => {
@@ -245,6 +285,10 @@ const createTask = async (payload, actor, ipAddress = null) => {
     };
     const idPrioritas = payload.id_prioritas || priorityToId[payload.priority] || 'P-03';
     const finalPriority = payload.priority || idToPriority[idPrioritas] || 'MEDIUM';
+    const initialProgress =
+      Array.isArray(payload.subtasks) && payload.subtasks.length > 0
+        ? 0
+        : payload.progress_percent;
 
     const task = await Task.create(
       {
@@ -260,7 +304,7 @@ const createTask = async (payload, actor, ipAddress = null) => {
         work_mode: payload.work_mode || project.project_type,
         priority: finalPriority,
         status: payload.status,
-        progress_percent: payload.progress_percent,
+        progress_percent: initialProgress,
         estimated_minutes: payload.estimated_minutes ?? 0,
         actual_duration_minutes: 0,
         deadline: payload.deadline || null,
@@ -312,7 +356,7 @@ const createTask = async (payload, actor, ipAddress = null) => {
 const updateTask = async (id, payload, actor, ipAddress = null) => {
   const actorRole = getRoleName(actor);
   await sequelize.transaction(async (t) => {
-    const task = await Task.findByPk(id, { transaction: t });
+    const task = await Task.findByPk(id, { transaction: t, lock: t.LOCK.UPDATE });
     if (!task) {
       throw ApiError.notFound('Task tidak ditemukan');
     }
@@ -412,12 +456,15 @@ const changeTaskStatus = async (id, payload, actor, ipAddress = null) => {
 
     const prevStatus = task.status;
     const prevProgress = task.progress_percent;
+    const subtaskProgress = await getSubtaskProgress(task.id, t);
     const nextProgress =
       payload.progress_percent !== undefined
         ? payload.progress_percent
-        : nextStatus === TASK_STATUS.APPROVED && prevProgress < 100
-          ? 100
-          : prevProgress;
+        : subtaskProgress !== null
+          ? subtaskProgress
+          : nextStatus === TASK_STATUS.APPROVED && prevProgress < 100
+            ? 100
+            : prevProgress;
 
     const updates = {
       status: nextStatus,
@@ -547,44 +594,88 @@ const deleteTask = async (id, actor, ipAddress = null) => {
 };
 
 const addSubtask = async (taskId, payload, actor) => {
-  const task = await Task.findByPk(taskId);
-  if (!task) throw ApiError.notFound('Task tidak ditemukan');
-  assertTaskAccess(task, actor, { write: true });
+  return sequelize.transaction(async (t) => {
+    const task = await Task.findByPk(taskId, { transaction: t, lock: t.LOCK.UPDATE });
+    if (!task) throw ApiError.notFound('Task tidak ditemukan');
+    assertTaskAccess(task, actor, { write: true });
 
-  return Subtask.create({
-    task_id: task.id,
-    title: payload.title,
-    sort_order: payload.sort_order ?? 0,
-    created_by: actor.id_nik,
+    const subtask = await Subtask.create(
+      {
+        task_id: task.id,
+        title: payload.title,
+        sort_order: payload.sort_order ?? 0,
+        created_by: actor.id_nik,
+      },
+      { transaction: t }
+    );
+    await syncSubtaskProgress(
+      task,
+      actor.id_nik,
+      t,
+      `Subtask ditambahkan: ${subtask.title}`
+    );
+    return subtask;
   });
 };
 
 const updateSubtask = async (taskId, subtaskId, payload, actor) => {
-  const task = await Task.findByPk(taskId);
-  if (!task) throw ApiError.notFound('Task tidak ditemukan');
-  assertTaskAccess(task, actor, { write: true });
+  return sequelize.transaction(async (t) => {
+    const task = await Task.findByPk(taskId, { transaction: t, lock: t.LOCK.UPDATE });
+    if (!task) throw ApiError.notFound('Task tidak ditemukan');
+    assertTaskAccess(task, actor, { write: true });
 
-  const subtask = await Subtask.findOne({ where: { id: subtaskId, task_id: taskId } });
-  if (!subtask) throw ApiError.notFound('Subtask tidak ditemukan');
+    const subtask = await Subtask.findOne({
+      where: { id: subtaskId, task_id: taskId },
+      transaction: t,
+      lock: t.LOCK.UPDATE,
+    });
+    if (!subtask) throw ApiError.notFound('Subtask tidak ditemukan');
 
-  const updates = { ...payload };
-  if (payload.is_completed !== undefined) {
-    updates.completed_by = payload.is_completed ? actor.id_nik : null;
-    updates.completed_at = payload.is_completed ? new Date() : null;
-  }
+    const completionChanged =
+      payload.is_completed !== undefined &&
+      Boolean(payload.is_completed) !== Boolean(subtask.is_completed);
+    const updates = { ...payload };
+    if (completionChanged) {
+      updates.completed_by = payload.is_completed ? actor.id_nik : null;
+      updates.completed_at = payload.is_completed ? new Date() : null;
+    }
 
-  return subtask.update(updates);
+    await subtask.update(updates, { transaction: t });
+    if (completionChanged) {
+      await syncSubtaskProgress(
+        task,
+        actor.id_nik,
+        t,
+        `${payload.is_completed ? 'Subtask selesai' : 'Subtask dibuka kembali'}: ${subtask.title}`,
+        { recordUnchanged: true }
+      );
+    }
+    return subtask;
+  });
 };
 
 const deleteSubtask = async (taskId, subtaskId, actor) => {
-  const task = await Task.findByPk(taskId);
-  if (!task) throw ApiError.notFound('Task tidak ditemukan');
-  assertTaskAccess(task, actor, { write: true });
+  return sequelize.transaction(async (t) => {
+    const task = await Task.findByPk(taskId, { transaction: t, lock: t.LOCK.UPDATE });
+    if (!task) throw ApiError.notFound('Task tidak ditemukan');
+    assertTaskAccess(task, actor, { write: true });
 
-  const subtask = await Subtask.findOne({ where: { id: subtaskId, task_id: taskId } });
-  if (!subtask) throw ApiError.notFound('Subtask tidak ditemukan');
+    const subtask = await Subtask.findOne({
+      where: { id: subtaskId, task_id: taskId },
+      transaction: t,
+      lock: t.LOCK.UPDATE,
+    });
+    if (!subtask) throw ApiError.notFound('Subtask tidak ditemukan');
 
-  await subtask.destroy();
+    const title = subtask.title;
+    await subtask.destroy({ transaction: t });
+    await syncSubtaskProgress(
+      task,
+      actor.id_nik,
+      t,
+      `Subtask dihapus: ${title}`
+    );
+  });
 };
 
 const addComment = async (taskId, payload, actor) => {

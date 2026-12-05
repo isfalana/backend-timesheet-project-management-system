@@ -200,6 +200,7 @@ describe('Timesheet Backend API Integration Tests', () => {
     let projectId;
     let taskId;
     let subtaskId;
+    let secondSubtaskId;
 
     it('Kepala Unit creates a project and assigns a persistent task with subtasks', async () => {
       const projRes = await request(app)
@@ -236,6 +237,7 @@ describe('Timesheet Backend API Integration Tests', () => {
       expect(taskRes.body.data.status).toBe('DRAFT');
       expect(taskRes.body.data.subtasks).toHaveLength(2);
       subtaskId = taskRes.body.data.subtasks[0].id;
+      secondSubtaskId = taskRes.body.data.subtasks[1].id;
     });
 
     it('Staff toggles subtask, logs cross-day worklogs on the same task, and triggers daily hour rules', async () => {
@@ -245,6 +247,23 @@ describe('Timesheet Backend API Integration Tests', () => {
         .send({ is_completed: true });
       expect(toggleRes.status).toBe(200);
       expect(toggleRes.body.data.is_completed).toBe(true);
+
+      const taskAfterFirstSubtask = await request(app)
+        .get(`${API}/tasks/${taskId}`)
+        .set('Authorization', `Bearer ${staffIt1Auth.access_token}`);
+      expect(taskAfterFirstSubtask.body.data.progress_percent).toBe(50);
+      expect(
+        taskAfterFirstSubtask.body.data.progressHistories.some((entry) =>
+          entry.note.includes('Subtask selesai')
+        )
+      ).toBe(true);
+
+      const manualProgress = await request(app)
+        .patch(`${API}/tasks/${taskId}`)
+        .set('Authorization', `Bearer ${staffIt1Auth.access_token}`)
+        .send({ progress_percent: 35 });
+      expect(manualProgress.status).toBe(200);
+      expect(manualProgress.body.data.progress_percent).toBe(35);
 
       const wl1 = await request(app)
         .post(`${API}/worklogs`)
@@ -261,6 +280,8 @@ describe('Timesheet Backend API Integration Tests', () => {
       expect(wl1.status).toBe(201);
       expect(wl1.body.data.task.status).toBe('IN_PROGRESS');
       expect(wl1.body.data.task.actual_minutes).toBe(240);
+      expect(wl1.body.data.progress_percent).toBe(40);
+      expect(wl1.body.data.task.progress_percent).toBe(40);
 
       const wl2 = await request(app)
         .post(`${API}/worklogs`)
@@ -287,6 +308,33 @@ describe('Timesheet Backend API Integration Tests', () => {
       expect(wl3Warn.status).toBe(201);
       expect(wl3Warn.body.meta.daily_total_minutes).toBe(540);
       expect(wl3Warn.body.meta.warnings.length).toBeGreaterThan(0);
+      expect(wl3Warn.body.data.progress_percent).toBe(95);
+
+      const completeSecondSubtask = await request(app)
+        .patch(`${API}/tasks/${taskId}/subtasks/${secondSubtaskId}`)
+        .set('Authorization', `Bearer ${staffIt1Auth.access_token}`)
+        .send({ is_completed: true });
+      expect(completeSecondSubtask.status).toBe(200);
+      const completedTask = await request(app)
+        .get(`${API}/tasks/${taskId}`)
+        .set('Authorization', `Bearer ${staffIt1Auth.access_token}`);
+      expect(completedTask.body.data.progress_percent).toBe(100);
+
+      const reopenSecondSubtask = await request(app)
+        .patch(`${API}/tasks/${taskId}/subtasks/${secondSubtaskId}`)
+        .set('Authorization', `Bearer ${staffIt1Auth.access_token}`)
+        .send({ is_completed: false });
+      expect(reopenSecondSubtask.status).toBe(200);
+      const taskAfterUncheck = await request(app)
+        .get(`${API}/tasks/${taskId}`)
+        .set('Authorization', `Bearer ${staffIt1Auth.access_token}`);
+      expect(taskAfterUncheck.body.data.progress_percent).toBe(50);
+
+      const completeSecondSubtaskAgain = await request(app)
+        .patch(`${API}/tasks/${taskId}/subtasks/${secondSubtaskId}`)
+        .set('Authorization', `Bearer ${staffIt1Auth.access_token}`)
+        .send({ is_completed: true });
+      expect(completeSecondSubtaskAgain.status).toBe(200);
 
       const wl4Exceed = await request(app)
         .post(`${API}/worklogs`)
@@ -390,14 +438,28 @@ describe('Timesheet Backend API Integration Tests', () => {
       expect(tplTaskRes.body.data.work_mode).toBe('ROUTINE');
       const routineTaskId = tplTaskRes.body.data.id;
 
+      const routineWorklog = await request(app)
+        .post(`${API}/worklogs`)
+        .set('Authorization', `Bearer ${staffIt1Auth.access_token}`)
+        .send({
+          task_id: routineTaskId,
+          work_date: '2026-11-30',
+          duration_minutes: 30,
+          description: 'Mencatat pemeriksaan aktivitas rutin',
+          progress_percent: 0,
+        });
+      expect(routineWorklog.status).toBe(201);
+
       const uploadRes = await request(app)
         .post(`${API}/tasks/${routineTaskId}/attachments`)
         .set('Authorization', `Bearer ${staffIt1Auth.access_token}`)
+        .field('worklog_id', routineWorklog.body.data.id)
         .attach('file', Buffer.from('Bukti backup OK'), {
           filename: 'backup-log.txt',
           contentType: 'text/plain',
         });
       expect(uploadRes.status).toBe(201);
+      expect(uploadRes.body.data.worklog_id).toBe(routineWorklog.body.data.id);
       const attachmentId = uploadRes.body.data.id;
 
       const badUpload = await request(app)
