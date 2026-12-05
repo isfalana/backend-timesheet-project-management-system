@@ -9,7 +9,8 @@ REST API Backend untuk **Timesheet Management System** Rumah Sakit Permata Cireb
    - Mendukung dua pola kerja: **Project** (lintas hari) dan **Routine** (aktivitas rutin harian, dapat dibuat dari **Activity Template**).
    - **Task persisten lintas hari**: pekerjaan yang belum selesai tidak perlu membuat task duplikat di hari berikutnya; cukup tambahkan `Worklog` harian pada task yang sama.
    - **Progress History**: setiap perubahan status atau persentase progres tercatat sebagai snapshot historis bersama aktor dan timestamp.
-   - **Subtask, Catatan Kendala & Lampiran Opsional**: mendukung daftar subtask, catatan kendala/pengingat (`obstacles`, `next_reminder`, `comments`), serta unggah lampiran bukti (`JPG, PNG, WEBP, PDF, TXT, CSV, DOCX, XLSX` maks 5 MB).
+   - **Progres dari Subtask**: jika task memiliki subtask, progres dihitung dari jumlah subtask selesai dan setiap centang/batal centang dicatat di riwayat progres; task tanpa subtask tetap mendukung progres manual.
+   - **Catatan Kendala & Lampiran Opsional**: mendukung catatan kendala/pengingat (`obstacles`, `next_reminder`, `comments`) serta unggah lampiran bukti pada task atau worklog tertentu (`JPG, PNG, WEBP, PDF, TXT, CSV, DOCX, XLSX` maks 5 MB).
 
 2. **Role-Based Access Control (RBAC) & Unit Scoping**
    - `ADMIN`: Akses penuh global (Workspace, Unit, User, Template global/unit, Project, Task, Approval, Dashboard global, Report & Export CSV global, System Settings, Audit Log).

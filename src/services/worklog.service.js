@@ -8,6 +8,7 @@ const { getPaginationParams, buildPaginationMeta } = require('../utils/paginatio
 const { getTodayJakarta, addDaysToDateString } = require('../utils/date');
 const settingService = require('./setting.service');
 const { recordActivity } = require('./audit.service');
+const { getSubtaskProgress } = require('./subtask-progress.service');
 
 const WORKLOG_INCLUDE = [
   {
@@ -181,6 +182,8 @@ const createWorklog = async (payload, actor, ipAddress = null) => {
       throw ApiError.badRequest('Task sudah berstatus APPROVED. Minta Kepala Unit membuka status ke REVISION terlebih dahulu sebelum menambah worklog.');
     }
 
+    const progressPercent = payload.progress_percent;
+
     const dailyValidation = await validateDailyWorkHours({
       userId: actor.id_nik,
       workDate: payload.work_date,
@@ -196,7 +199,7 @@ const createWorklog = async (payload, actor, ipAddress = null) => {
         work_date: payload.work_date,
         duration_minutes: payload.duration_minutes,
         description: payload.description,
-        progress_percent: payload.progress_percent,
+        progress_percent: progressPercent,
         obstacles: payload.obstacles || null,
         next_reminder: payload.next_reminder || null,
       },
@@ -215,7 +218,7 @@ const createWorklog = async (payload, actor, ipAddress = null) => {
 
     const taskUpdates = {
       status: nextStatus,
-      progress_percent: payload.progress_percent,
+      progress_percent: progressPercent,
     };
     if (nextStatus === TASK_STATUS.SUBMITTED) {
       taskUpdates.submitted_at = new Date();
@@ -235,7 +238,7 @@ const createWorklog = async (payload, actor, ipAddress = null) => {
         previous_status: prevStatus,
         new_status: nextStatus,
         previous_progress: prevProgress,
-        new_progress: payload.progress_percent,
+        new_progress: progressPercent,
         note: `Worklog harian (${payload.work_date}, ${payload.duration_minutes} menit): ${payload.description.slice(0, 120)}`,
       },
       { transaction: t }
@@ -292,6 +295,12 @@ const updateWorklog = async (id, payload, actor, ipAddress = null) => {
 
     const nextDate = payload.work_date || worklog.work_date;
     const nextDuration = payload.duration_minutes ?? worklog.duration_minutes;
+    const subtaskProgress = await getSubtaskProgress(task.id, t);
+    const updates = {
+      ...payload,
+      progress_percent:
+        payload.progress_percent ?? subtaskProgress ?? worklog.progress_percent,
+    };
 
     const dailyValidation = await validateDailyWorkHours({
       userId: worklog.user_id,
@@ -302,11 +311,11 @@ const updateWorklog = async (id, payload, actor, ipAddress = null) => {
     });
 
     const prevProgress = task.progress_percent;
-    await worklog.update(payload, { transaction: t });
+    await worklog.update(updates, { transaction: t });
     await recalculateTaskActualMinutes(task.id, t);
 
-    if (payload.progress_percent !== undefined && payload.progress_percent !== prevProgress) {
-      await task.update({ progress_percent: payload.progress_percent }, { transaction: t });
+    if (updates.progress_percent !== undefined && updates.progress_percent !== prevProgress) {
+      await task.update({ progress_percent: updates.progress_percent }, { transaction: t });
       await ProgressHistory.create(
         {
           task_id: task.id,
@@ -315,8 +324,11 @@ const updateWorklog = async (id, payload, actor, ipAddress = null) => {
           previous_status: task.status,
           new_status: task.status,
           previous_progress: prevProgress,
-          new_progress: payload.progress_percent,
-          note: `Pembaruan worklog (${nextDate})`,
+          new_progress: updates.progress_percent,
+          note:
+            subtaskProgress === null
+              ? `Pembaruan worklog (${nextDate})`
+              : `Progres diperbarui otomatis dari penyelesaian subtask (${nextDate})`,
         },
         { transaction: t }
       );
