@@ -196,7 +196,7 @@ module.exports = {
       project_type: {
         type: Sequelize.STRING(50),
         allowNull: false,
-        defaultValue: 'STANDARD',
+        defaultValue: 'PROJECT',
       },
       status: {
         type: Sequelize.STRING(50),
