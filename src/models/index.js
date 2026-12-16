@@ -10,6 +10,7 @@ const Prioritas = require('./Prioritas')(sequelize);
 const Notification = require('./Notification')(sequelize);
 const ActivityTemplate = require('./ActivityTemplate')(sequelize);
 const Project = require('./Project')(sequelize);
+const ProjectMember = require('./ProjectMember')(sequelize);
 const Task = require('./Task')(sequelize);
 const Subtask = require('./Subtask')(sequelize);
 const Worklog = require('./Worklog')(sequelize);
@@ -57,6 +58,13 @@ ActivityTemplate.belongsTo(User, { foreignKey: 'created_by', targetKey: 'id_nik'
 Unit.hasMany(Project, { foreignKey: 'unit_id', sourceKey: 'id_unit', as: 'projects' });
 Project.belongsTo(Unit, { foreignKey: 'unit_id', targetKey: 'id_unit', as: 'unit' });
 Project.belongsTo(User, { foreignKey: 'created_by', targetKey: 'id_nik', as: 'creator' });
+
+// Project <-> ProjectMember <-> User
+Project.hasMany(ProjectMember, { foreignKey: 'project_id', as: 'projectMembers' });
+ProjectMember.belongsTo(Project, { foreignKey: 'project_id', as: 'project' });
+User.hasMany(ProjectMember, { foreignKey: 'user_id', sourceKey: 'id_nik', as: 'projectMemberships' });
+ProjectMember.belongsTo(User, { foreignKey: 'user_id', targetKey: 'id_nik', as: 'user' });
+ProjectMember.belongsTo(User, { foreignKey: 'created_by', targetKey: 'id_nik', as: 'creator' });
 
 // Task <-> Project / Unit / ActivityTemplate / User / Notification
 Project.hasMany(Task, { foreignKey: 'project_id', as: 'tasks' });
@@ -119,6 +127,7 @@ module.exports = {
   Notification,
   ActivityTemplate,
   Project,
+  ProjectMember,
   Task,
   Subtask,
   Worklog,

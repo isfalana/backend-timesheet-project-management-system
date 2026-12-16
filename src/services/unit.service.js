@@ -123,7 +123,17 @@ const getUnitById = async (idUnit, actor) => {
       {
         model: Project,
         as: 'projects',
-        attributes: ['id', 'name', 'code', 'project_type', 'status', 'deadline'],
+        attributes: [
+          'id',
+          'name',
+          'code',
+          'project_type',
+          'status',
+          'start_date',
+          'end_date',
+          'target_completion_percent',
+          'current_progress_percent',
+        ],
       },
     ],
   });

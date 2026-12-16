@@ -1,4 +1,4 @@
-const fs = require('fs');
+﻿const fs = require('fs');
 const path = require('path');
 const { Op } = require('sequelize');
 const {
@@ -6,6 +6,7 @@ const {
   Task,
   Subtask,
   Project,
+  ProjectMember,
   Unit,
   User,
   Role,
@@ -93,7 +94,21 @@ const TASK_DETAIL_INCLUDE = [
   },
 ];
 
-const assertTaskAccess = (task, actor, { write = false, review = false } = {}) => {
+const getProjectMembership = async (projectId, userId) =>
+  ProjectMember.findOne({ where: { project_id: projectId, user_id: userId } });
+
+const assertProjectMemberForStaff = async (projectId, actor, { write = false } = {}) => {
+  const membership = await getProjectMembership(projectId, actor.id_nik);
+  if (!membership) {
+    throw ApiError.forbidden('Anda bukan anggota project ini');
+  }
+  if (write && membership.membership_role !== 'CONTRIBUTOR') {
+    throw ApiError.forbidden('Role anggota project Anda hanya dapat melihat project ini');
+  }
+  return membership;
+};
+
+const assertTaskAccess = async (task, actor, { write = false, review = false } = {}) => {
   const actorRole = getRoleName(actor);
   if (actorRole === ROLES.ADMIN) {
     return;
@@ -111,8 +126,10 @@ const assertTaskAccess = (task, actor, { write = false, review = false } = {}) =
   }
 
   if (actorRole === ROLES.STAFF) {
+    await assertProjectMemberForStaff(task.project_id, actor, { write });
+
     const isOwner = task.assignee_id === actor.id_nik || task.created_by === actor.id_nik;
-    if (!isOwner) {
+    if (write && !isOwner) {
       throw ApiError.forbidden('Anda hanya dapat mengakses task yang ditugaskan kepada Anda');
     }
     if (write && task.status === TASK_STATUS.APPROVED) {
@@ -165,7 +182,11 @@ const buildTaskListWhere = (query, actor) => {
   if (query.priority) where.priority = query.priority;
 
   if (getRoleName(actor) === ROLES.STAFF) {
-    where[Op.or] = [{ assignee_id: actor.id_nik }, { created_by: actor.id_nik }];
+    // Tanpa project_id, Staff tetap hanya melihat task miliknya.
+    // Dengan project_id, akses project dicek di listTasks (harus anggota project).
+    if (!query.project_id) {
+      where[Op.or] = [{ assignee_id: actor.id_nik }, { created_by: actor.id_nik }];
+    }
   } else {
     if (query.assignee_id) where.assignee_id = query.assignee_id;
     if (query.only_mine) where.assignee_id = actor.id_nik;
@@ -202,6 +223,16 @@ const listTasks = async (query, actor) => {
     'created_at'
   );
 
+  const actorRole = getRoleName(actor);
+  if (actorRole === ROLES.STAFF && query.project_id) {
+    const project = await Project.findByPk(query.project_id, { attributes: ['id', 'unit_id'] });
+    if (!project) throw ApiError.notFound('Project tidak ditemukan');
+    if (!actor.id_unit || project.unit_id !== actor.id_unit) {
+      throw ApiError.forbidden('Anda tidak memiliki akses terhadap task unit lain');
+    }
+    await assertProjectMemberForStaff(project.id, actor, { write: false });
+  }
+
   const where = buildTaskListWhere(query, actor);
   const { count, rows } = await Task.findAndCountAll({
     where,
@@ -227,7 +258,7 @@ const getTaskById = async (id, actor) => {
   if (!task) {
     throw ApiError.notFound('Task tidak ditemukan');
   }
-  assertTaskAccess(task, actor);
+  await assertTaskAccess(task, actor);
   return task;
 };
 
@@ -241,6 +272,10 @@ const createTask = async (payload, actor, ipAddress = null) => {
 
     if (actorRole !== ROLES.ADMIN && project.unit_id !== actor.id_unit) {
       throw ApiError.forbidden('Anda tidak dapat membuat task pada project unit lain');
+    }
+
+    if (actorRole === ROLES.STAFF) {
+      await assertProjectMemberForStaff(project.id, actor, { write: true });
     }
 
     if (payload.start_date && payload.deadline && payload.deadline < payload.start_date) {
@@ -361,7 +396,7 @@ const updateTask = async (id, payload, actor, ipAddress = null) => {
       throw ApiError.notFound('Task tidak ditemukan');
     }
 
-    assertTaskAccess(task, actor, { write: true });
+    await assertTaskAccess(task, actor, { write: true });
 
     if (payload.assignee_id !== undefined) {
       if (actorRole === ROLES.STAFF && payload.assignee_id !== actor.id_nik) {
@@ -436,7 +471,7 @@ const changeTaskStatus = async (id, payload, actor, ipAddress = null) => {
       (nextStatus === TASK_STATUS.REVISION &&
         [TASK_STATUS.SUBMITTED, TASK_STATUS.APPROVED].includes(task.status));
 
-    assertTaskAccess(task, actor, {
+    await assertTaskAccess(task, actor, {
       write: !isApprovalOrRevisionAction,
       review: isApprovalOrRevisionAction,
     });
@@ -579,7 +614,7 @@ const deleteTask = async (id, actor, ipAddress = null) => {
   if (!task) {
     throw ApiError.notFound('Task tidak ditemukan');
   }
-  assertTaskAccess(task, actor, { write: true });
+  await assertTaskAccess(task, actor, { write: true });
   if (getRoleName(actor) === ROLES.STAFF && task.status !== TASK_STATUS.DRAFT) {
     throw ApiError.forbidden('Staff hanya dapat menghapus task yang masih berstatus DRAFT');
   }
@@ -597,7 +632,7 @@ const addSubtask = async (taskId, payload, actor) => {
   return sequelize.transaction(async (t) => {
     const task = await Task.findByPk(taskId, { transaction: t, lock: t.LOCK.UPDATE });
     if (!task) throw ApiError.notFound('Task tidak ditemukan');
-    assertTaskAccess(task, actor, { write: true });
+    await assertTaskAccess(task, actor, { write: true });
 
     const subtask = await Subtask.create(
       {
@@ -622,7 +657,7 @@ const updateSubtask = async (taskId, subtaskId, payload, actor) => {
   return sequelize.transaction(async (t) => {
     const task = await Task.findByPk(taskId, { transaction: t, lock: t.LOCK.UPDATE });
     if (!task) throw ApiError.notFound('Task tidak ditemukan');
-    assertTaskAccess(task, actor, { write: true });
+    await assertTaskAccess(task, actor, { write: true });
 
     const subtask = await Subtask.findOne({
       where: { id: subtaskId, task_id: taskId },
@@ -658,7 +693,7 @@ const deleteSubtask = async (taskId, subtaskId, actor) => {
   return sequelize.transaction(async (t) => {
     const task = await Task.findByPk(taskId, { transaction: t, lock: t.LOCK.UPDATE });
     if (!task) throw ApiError.notFound('Task tidak ditemukan');
-    assertTaskAccess(task, actor, { write: true });
+    await assertTaskAccess(task, actor, { write: true });
 
     const subtask = await Subtask.findOne({
       where: { id: subtaskId, task_id: taskId },
@@ -681,7 +716,7 @@ const deleteSubtask = async (taskId, subtaskId, actor) => {
 const addComment = async (taskId, payload, actor) => {
   const task = await Task.findByPk(taskId);
   if (!task) throw ApiError.notFound('Task tidak ditemukan');
-  assertTaskAccess(task, actor);
+  await assertTaskAccess(task, actor);
 
   const comment = await TaskComment.create({
     task_id: task.id,
@@ -705,7 +740,7 @@ const addComment = async (taskId, payload, actor) => {
 const getProgressHistory = async (taskId, actor) => {
   const task = await Task.findByPk(taskId);
   if (!task) throw ApiError.notFound('Task tidak ditemukan');
-  assertTaskAccess(task, actor);
+  await assertTaskAccess(task, actor);
 
   return ProgressHistory.findAll({
     where: { task_id: taskId },
@@ -732,7 +767,7 @@ const addAttachment = async (taskId, file, worklogId, actor) => {
   }
 
   try {
-    assertTaskAccess(task, actor, { write: true });
+    await assertTaskAccess(task, actor, { write: true });
     if (worklogId) {
       const worklog = await Worklog.findOne({ where: { id: worklogId, task_id: taskId } });
       if (!worklog) {
@@ -758,7 +793,7 @@ const addAttachment = async (taskId, file, worklogId, actor) => {
 const getAttachmentForDownload = async (taskId, attachmentId, actor) => {
   const task = await Task.findByPk(taskId);
   if (!task) throw ApiError.notFound('Task tidak ditemukan');
-  assertTaskAccess(task, actor);
+  await assertTaskAccess(task, actor);
 
   const attachment = await TaskAttachment.findOne({ where: { id: attachmentId, task_id: taskId } });
   if (!attachment) throw ApiError.notFound('Lampiran tidak ditemukan');
@@ -774,7 +809,7 @@ const getAttachmentForDownload = async (taskId, attachmentId, actor) => {
 const deleteAttachment = async (taskId, attachmentId, actor) => {
   const task = await Task.findByPk(taskId);
   if (!task) throw ApiError.notFound('Task tidak ditemukan');
-  assertTaskAccess(task, actor, { write: true });
+  await assertTaskAccess(task, actor, { write: true });
 
   const attachment = await TaskAttachment.findOne({ where: { id: attachmentId, task_id: taskId } });
   if (!attachment) throw ApiError.notFound('Lampiran tidak ditemukan');
@@ -806,3 +841,4 @@ module.exports = {
   getAttachmentForDownload,
   deleteAttachment,
 };
+

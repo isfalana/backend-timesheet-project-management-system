@@ -1,4 +1,4 @@
-const request = require('supertest');
+﻿const request = require('supertest');
 const app = require('../src/app');
 
 const API = '/api/v1';
@@ -210,12 +210,21 @@ describe('Timesheet Backend API Integration Tests', () => {
           name: 'Integrasi API SIMRS',
           code: 'IT-SIMRS-01',
           project_type: 'PROJECT',
-          target: 'Integrasi endpoint BPJS & Laboratorium',
           start_date: '2026-11-20',
-          deadline: '2026-12-10',
+          end_date: '2026-12-10',
+          target_completion_percent: 100,
+          current_progress_percent: 0,
         });
       expect(projRes.status).toBe(201);
       projectId = projRes.body.data.id;
+      expect(projRes.body.data.code).toMatch(/^PRJ-IT-\d+$/);
+
+      const addMemberRes = await request(app)
+        .post(`${API}/projects/${projectId}/members`)
+        .set('Authorization', `Bearer ${kepalaItAuth.access_token}`)
+        .send({ user_id: staffIt1Auth.user.id_nik, membership_role: 'CONTRIBUTOR' });
+      expect(addMemberRes.status).toBe(201);
+      expect(addMemberRes.body.data.membership_role).toBe('CONTRIBUTOR');
 
       const taskRes = await request(app)
         .post(`${API}/tasks`)
@@ -425,6 +434,152 @@ describe('Timesheet Backend API Integration Tests', () => {
     });
   });
 
+  describe('Project Membership Access', () => {
+    let memberProjectId;
+    let contributorTaskId;
+
+    it('Admin/Kepala Unit can manage project members and Staff non-member cannot see project', async () => {
+      const projRes = await request(app)
+        .post(`${API}/projects`)
+        .set('Authorization', `Bearer ${kepalaItAuth.access_token}`)
+        .send({
+          name: 'Project Membership Test',
+          project_type: 'PROJECT',
+          start_date: '2026-12-01',
+          end_date: '2026-12-31',
+          target_completion_percent: 100,
+          current_progress_percent: 0,
+        });
+      expect(projRes.status).toBe(201);
+      memberProjectId = projRes.body.data.id;
+
+      // Staff IT 1 belum jadi anggota => tidak boleh lihat detail/list.
+      const listBefore = await request(app)
+        .get(`${API}/projects`)
+        .set('Authorization', `Bearer ${staffIt1Auth.access_token}`);
+      expect(listBefore.status).toBe(200);
+      expect(listBefore.body.data.find((p) => p.id === memberProjectId)).toBeUndefined();
+
+      const detailBefore = await request(app)
+        .get(`${API}/projects/${memberProjectId}`)
+        .set('Authorization', `Bearer ${staffIt1Auth.access_token}`);
+      expect(detailBefore.status).toBe(403);
+
+      // Tambah anggota CONTRIBUTOR (Staff IT 1)
+      const addContributor = await request(app)
+        .post(`${API}/projects/${memberProjectId}/members`)
+        .set('Authorization', `Bearer ${kepalaItAuth.access_token}`)
+        .send({ user_id: staffIt1Auth.user.id_nik, membership_role: 'CONTRIBUTOR' });
+      expect(addContributor.status).toBe(201);
+
+      // Staff non-member lain di unit yang sama (Staff IT 2) tetap tidak dapat akses.
+      const staffIt2Auth = await loginAs('100004');
+      const detailOtherStaff = await request(app)
+        .get(`${API}/projects/${memberProjectId}`)
+        .set('Authorization', `Bearer ${staffIt2Auth.access_token}`);
+      expect(detailOtherStaff.status).toBe(403);
+
+      // Staff dari unit lain tidak dapat akses meskipun dicoba langsung.
+      const crossUnit = await request(app)
+        .get(`${API}/projects/${memberProjectId}`)
+        .set('Authorization', `Bearer ${staffRm1Auth.access_token}`);
+      expect(crossUnit.status).toBe(403);
+
+      // Staff tidak boleh mengelola anggota.
+      const staffManage = await request(app)
+        .post(`${API}/projects/${memberProjectId}/members`)
+        .set('Authorization', `Bearer ${staffIt1Auth.access_token}`)
+        .send({ user_id: '100004', membership_role: 'VIEWER' });
+      expect(staffManage.status).toBe(403);
+    });
+
+    it('CONTRIBUTOR can open project, see tasks, and create task; VIEWER can open but cannot create task', async () => {
+      const contributorDetail = await request(app)
+        .get(`${API}/projects/${memberProjectId}`)
+        .set('Authorization', `Bearer ${staffIt1Auth.access_token}`);
+      expect(contributorDetail.status).toBe(200);
+      expect(contributorDetail.body.data.my_membership.membership_role).toBe('CONTRIBUTOR');
+
+      const createTaskRes = await request(app)
+        .post(`${API}/tasks`)
+        .set('Authorization', `Bearer ${staffIt1Auth.access_token}`)
+        .send({
+          project_id: memberProjectId,
+          title: 'Task oleh contributor',
+          priority: 'MEDIUM',
+          status: 'DRAFT',
+          estimated_minutes: 60,
+        });
+      expect(createTaskRes.status).toBe(201);
+      contributorTaskId = createTaskRes.body.data.id;
+      expect(createTaskRes.body.data.assignee_id).toBe(staffIt1Auth.user.id_nik);
+
+      // List task by project_id menampilkan task project untuk anggota.
+      const listByProject = await request(app)
+        .get(`${API}/tasks?project_id=${memberProjectId}`)
+        .set('Authorization', `Bearer ${staffIt1Auth.access_token}`);
+      expect(listByProject.status).toBe(200);
+      expect(listByProject.body.data.some((t) => t.id === contributorTaskId)).toBe(true);
+
+      // Tambahkan Staff IT 2 sebagai VIEWER.
+      const staffIt2Auth = await loginAs('100004');
+      const addViewer = await request(app)
+        .post(`${API}/projects/${memberProjectId}/members`)
+        .set('Authorization', `Bearer ${kepalaItAuth.access_token}`)
+        .send({ user_id: staffIt2Auth.user.id_nik, membership_role: 'VIEWER' });
+      expect(addViewer.status).toBe(201);
+
+      const viewerDetail = await request(app)
+        .get(`${API}/projects/${memberProjectId}`)
+        .set('Authorization', `Bearer ${staffIt2Auth.access_token}`);
+      expect(viewerDetail.status).toBe(200);
+
+      const viewerListTasks = await request(app)
+        .get(`${API}/tasks?project_id=${memberProjectId}`)
+        .set('Authorization', `Bearer ${staffIt2Auth.access_token}`);
+      expect(viewerListTasks.status).toBe(200);
+      expect(viewerListTasks.body.data.some((t) => t.id === contributorTaskId)).toBe(true);
+
+      const viewerCreateTask = await request(app)
+        .post(`${API}/tasks`)
+        .set('Authorization', `Bearer ${staffIt2Auth.access_token}`)
+        .send({
+          project_id: memberProjectId,
+          title: 'Viewer tidak boleh buat task',
+          priority: 'LOW',
+          status: 'DRAFT',
+          estimated_minutes: 30,
+        });
+      expect(viewerCreateTask.status).toBe(403);
+    });
+
+    it('Staff cannot update task owned by another staff; Admin/Kepala Unit can update member role', async () => {
+      const staffIt2Auth = await loginAs('100004');
+      const updateOthersTask = await request(app)
+        .patch(`${API}/tasks/${contributorTaskId}`)
+        .set('Authorization', `Bearer ${staffIt2Auth.access_token}`)
+        .send({ title: 'Coba ubah task orang lain' });
+      expect(updateOthersTask.status).toBe(403);
+
+      const promoteViewer = await request(app)
+        .patch(`${API}/projects/${memberProjectId}/members/${staffIt2Auth.user.id_nik}`)
+        .set('Authorization', `Bearer ${adminAuth.access_token}`)
+        .send({ membership_role: 'CONTRIBUTOR' });
+      expect(promoteViewer.status).toBe(200);
+      expect(promoteViewer.body.data.membership_role).toBe('CONTRIBUTOR');
+
+      const removeMember = await request(app)
+        .delete(`${API}/projects/${memberProjectId}/members/${staffIt2Auth.user.id_nik}`)
+        .set('Authorization', `Bearer ${kepalaItAuth.access_token}`);
+      expect(removeMember.status).toBe(200);
+
+      const detailAfterRemove = await request(app)
+        .get(`${API}/projects/${memberProjectId}`)
+        .set('Authorization', `Bearer ${staffIt2Auth.access_token}`);
+      expect(detailAfterRemove.status).toBe(403);
+    });
+  });
+
   describe('Templates, Attachments, Dashboard & Reports', () => {
     it('creates a routine task from template and uploads/downloads an attachment', async () => {
       const tplTaskRes = await request(app)
@@ -541,3 +696,4 @@ describe('Timesheet Backend API Integration Tests', () => {
     });
   });
 });
+

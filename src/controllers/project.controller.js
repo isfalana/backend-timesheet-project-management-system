@@ -12,6 +12,11 @@ const getProjectById = asyncHandler(async (req, res) => {
   return sendSuccess(res, { data: project });
 });
 
+const previewProjectCode = asyncHandler(async (req, res) => {
+  const preview = await projectService.previewProjectCode(req.query, req.user);
+  return sendSuccess(res, { data: preview });
+});
+
 const createProject = asyncHandler(async (req, res) => {
   const project = await projectService.createProject(req.body, req.user, req.ip);
   return sendSuccess(res, {
@@ -36,10 +41,48 @@ const deleteProject = asyncHandler(async (req, res) => {
   });
 });
 
+const listProjectMembers = asyncHandler(async (req, res) => {
+  const members = await projectService.listProjectMembers(req.params.id, req.user);
+  return sendSuccess(res, { data: members });
+});
+
+const addProjectMember = asyncHandler(async (req, res) => {
+  const member = await projectService.addProjectMember(req.params.id, req.body, req.user, req.ip);
+  return sendSuccess(res, {
+    statusCode: 201,
+    message: 'Anggota project berhasil ditambahkan',
+    data: member,
+  });
+});
+
+const updateProjectMember = asyncHandler(async (req, res) => {
+  const member = await projectService.updateProjectMember(
+    req.params.id,
+    req.params.userId,
+    req.body,
+    req.user,
+    req.ip
+  );
+  return sendSuccess(res, {
+    message: 'Role anggota project berhasil diperbarui',
+    data: member,
+  });
+});
+
+const removeProjectMember = asyncHandler(async (req, res) => {
+  await projectService.removeProjectMember(req.params.id, req.params.userId, req.user, req.ip);
+  return sendSuccess(res, { message: 'Anggota project berhasil dihapus' });
+});
+
 module.exports = {
   listProjects,
   getProjectById,
+  previewProjectCode,
   createProject,
   updateProject,
   deleteProject,
+  listProjectMembers,
+  addProjectMember,
+  updateProjectMember,
+  removeProjectMember,
 };
