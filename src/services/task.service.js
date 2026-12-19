@@ -489,6 +489,21 @@ const changeTaskStatus = async (id, payload, actor, ipAddress = null) => {
       throw ApiError.badRequest('Catatan revisi wajib diisi saat mengembalikan task ke status REVISION');
     }
 
+    if ([TASK_STATUS.SUBMITTED, TASK_STATUS.APPROVED].includes(nextStatus)) {
+      const totalSubtasks = await Subtask.count({ where: { task_id: id }, transaction: t });
+      if (totalSubtasks > 0) {
+        const completedSubtasks = await Subtask.count({
+          where: { task_id: id, is_completed: true },
+          transaction: t,
+        });
+        if (completedSubtasks < totalSubtasks) {
+          throw ApiError.badRequest(
+            `Semua subtask harus selesai sebelum tugas ${nextStatus === TASK_STATUS.SUBMITTED ? 'dikirim untuk persetujuan' : 'disetujui'} (${completedSubtasks}/${totalSubtasks} selesai)`
+          );
+        }
+      }
+    }
+
     const prevStatus = task.status;
     const prevProgress = task.progress_percent;
     const subtaskProgress = await getSubtaskProgress(task.id, t);

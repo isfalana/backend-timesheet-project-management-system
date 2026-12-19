@@ -1,5 +1,6 @@
 ﻿const request = require('supertest');
 const app = require('../src/app');
+const { Project } = require('../src/models');
 
 const API = '/api/v1';
 
@@ -91,6 +92,31 @@ describe('Timesheet Backend API Integration Tests', () => {
   });
 
   describe('Prefixed Auto-IDs (UNIT-xxx, ROLE-xxx), Manual id_nik, & RBAC Isolation', () => {
+    it('filters legacy project types regardless of letter casing', async () => {
+      const createRes = await request(app)
+        .post(`${API}/projects`)
+        .set('Authorization', `Bearer ${adminAuth.access_token}`)
+        .send({
+          unit_id: 'UNIT-001',
+          name: `Project Type Filter ${Date.now()}`,
+          project_type: 'PROJECT',
+        });
+      expect(createRes.status).toBe(201);
+
+      await Project.update(
+        { project_type: 'project_based' },
+        { where: { id: createRes.body.data.id } },
+      );
+
+      const listRes = await request(app)
+        .get(`${API}/projects`)
+        .query({ unit_id: 'UNIT-001', project_type: 'PROJECT', limit: 100 })
+        .set('Authorization', `Bearer ${adminAuth.access_token}`);
+
+      expect(listRes.status).toBe(200);
+      expect(listRes.body.data.some((project) => project.id === createRes.body.data.id)).toBe(true);
+    });
+
     it('auto-generates UNIT-004 and ROLE-004 sequences and supports manual id_nik', async () => {
       const unitRes = await request(app)
         .post(`${API}/units`)

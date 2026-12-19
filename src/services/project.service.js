@@ -169,7 +169,16 @@ const listProjects = async (query, actor) => {
   const where = {};
   if (scopedUnitId) where.unit_id = scopedUnitId;
   if (query.status) where.status = query.status;
-  if (query.project_type) where.project_type = query.project_type;
+  if (query.project_type) {
+    const projectTypes =
+      query.project_type === 'PROJECT'
+        ? ['PROJECT', 'PROJECT_BASED', 'STANDARD']
+        : [query.project_type];
+    where[Op.and] = sequelize.where(
+      sequelize.fn('UPPER', sequelize.col('project_type')),
+      { [Op.in]: projectTypes },
+    );
+  }
   if (query.search) {
     where[Op.or] = [
       { name: { [Op.iLike]: `%${query.search}%` } },

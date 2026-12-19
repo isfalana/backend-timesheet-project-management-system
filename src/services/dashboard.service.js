@@ -57,6 +57,7 @@ const getSummary = async (query, actor) => {
     todayMinutesRow,
     weekMinutesRow,
     monthMinutesRow,
+    pendingReviewWorklogsCount,
   ] = await Promise.all([
     actorRole === ROLES.ADMIN
       ? Unit.count({ where: scopedUnitId ? { id_unit: scopedUnitId } : {} })
@@ -119,6 +120,12 @@ const getSummary = async (query, actor) => {
       attributes: [[sequelize.fn('COALESCE', sequelize.fn('SUM', sequelize.col('duration_minutes')), 0), 'total']],
       where: { ...worklogWhere, work_date: { [Op.gte]: monthRange.start, [Op.lte]: monthRange.end } },
       raw: true,
+    }),
+    Worklog.count({
+      where: {
+        ...worklogWhere,
+        approval_status: 'RECORDED',
+      },
     }),
   ]);
 
@@ -187,6 +194,7 @@ const getSummary = async (query, actor) => {
       due_soon_tasks: dueSoonTasks.length,
       revision_tasks: tasksByStatus.REVISION,
       pending_approval_tasks: tasksByStatus.SUBMITTED,
+      pending_review_worklogs: pendingReviewWorklogsCount,
     },
     tasks_by_status: tasksByStatus,
     worklog_minutes: {
