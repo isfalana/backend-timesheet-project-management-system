@@ -84,7 +84,8 @@ const abbreviateUnitName = (name) => {
   return initials.length >= 2 ? initials.slice(0, 4) : source[0].slice(0, 3);
 };
 
-const buildProjectCode = async (unit) => {
+const buildProjectCode = async (unit, options = {}) => {
+  const { transaction = null } = options;
   const unitCode = abbreviateUnitName(unit.nama_unit);
   const prefix = `PRJ-${unitCode}-`;
 
@@ -92,6 +93,7 @@ const buildProjectCode = async (unit) => {
     attributes: ['code'],
     where: { code: { [Op.like]: `${prefix}%` } },
     paranoid: false,
+    ...(transaction ? { transaction } : {}),
   });
 
   let maxSequence = 0;
@@ -340,6 +342,13 @@ const previewProjectCode = async (query, actor) => {
   return { code, unit_id: unit.id_unit, unit_code: unitCode };
 };
 
+const isProjectCodeUniqueError = (err) => {
+  if (!err || err.name !== 'SequelizeUniqueConstraintError') return false;
+  const fields = err.fields || {};
+  if (fields.code) return true;
+  return Array.isArray(err.errors) && err.errors.some((e) => e.path === 'code');
+};
+
 const createProject = async (payload, actor, ipAddress = null) => {
   const unitId =
     getRoleName(actor) === ROLES.ADMIN
@@ -350,43 +359,75 @@ const createProject = async (payload, actor, ipAddress = null) => {
     throw ApiError.badRequest('unit_id wajib diisi untuk membuat project');
   }
 
-  const unit = await Unit.findByPk(unitId);
-  if (!unit) {
-    throw ApiError.badRequest('Unit kerja tidak ditemukan atau nonaktif');
-  }
-
   if (payload.start_date && payload.end_date && payload.end_date < payload.start_date) {
     throw ApiError.badRequest('Tanggal selesai project tidak boleh lebih awal dari tanggal mulai');
   }
 
-  const { code } = await buildProjectCode(unit);
+  const maxAttempts = 3;
+  for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
+    try {
+      return await sequelize.transaction(async (t) => {
+        // Kunci row unit agar create project pada unit yang sama terserialisasi.
+        // Ini menutup race window antara perhitungan kode dan insert.
+        const unit = await Unit.findByPk(unitId, {
+          transaction: t,
+          lock: t.LOCK.UPDATE,
+        });
+        if (!unit) {
+          throw ApiError.badRequest('Unit kerja tidak ditemukan atau nonaktif');
+        }
 
-  const project = await Project.create({
-    unit_id: unitId,
-    name: payload.name,
-    code,
-    description: payload.description || null,
-    project_type: payload.project_type,
-    start_date: payload.start_date || null,
-    end_date: payload.end_date || null,
-    target_completion_percent:
-      payload.target_completion_percent !== undefined ? payload.target_completion_percent : 100,
-    current_progress_percent:
-      payload.current_progress_percent !== undefined ? payload.current_progress_percent : 0,
-    status: payload.status,
-    created_by: actor.id_nik,
-  });
+        const { code } = await buildProjectCode(unit, { transaction: t });
 
-  await recordActivity({
-    userId: actor.id_nik,
-    action: 'PROJECT_CREATED',
-    entityType: 'project',
-    entityId: project.id,
-    metadata: { name: project.name, unit_id: project.unit_id, project_type: project.project_type },
-    ipAddress,
-  });
+        const project = await Project.create(
+          {
+            unit_id: unitId,
+            name: payload.name,
+            code,
+            description: payload.description || null,
+            project_type: payload.project_type,
+            start_date: payload.start_date || null,
+            end_date: payload.end_date || null,
+            target_completion_percent:
+              payload.target_completion_percent !== undefined ? payload.target_completion_percent : 100,
+            current_progress_percent:
+              payload.current_progress_percent !== undefined ? payload.current_progress_percent : 0,
+            status: payload.status,
+            created_by: actor.id_nik,
+          },
+          { transaction: t }
+        );
 
-  return Project.findByPk(project.id, { include: PROJECT_INCLUDE });
+        await recordActivity({
+          userId: actor.id_nik,
+          action: 'PROJECT_CREATED',
+          entityType: 'project',
+          entityId: project.id,
+          metadata: { name: project.name, unit_id: project.unit_id, project_type: project.project_type },
+          ipAddress,
+          transaction: t,
+        });
+
+        return Project.findByPk(project.id, { include: PROJECT_INCLUDE, transaction: t });
+      });
+    } catch (err) {
+      const isCodeConflict = isProjectCodeUniqueError(err);
+      if (isCodeConflict && attempt < maxAttempts - 1) {
+        // Safety net: retry terbatas untuk konflik kode (mis. race/collision lintas-unit prefix).
+        continue;
+      }
+      if (isCodeConflict) {
+        throw ApiError.conflict(
+          'Kode project bentrok saat disimpan. Muat ulang dan coba lagi. Jika terjadi berulang, periksa konfigurasi kode/prefix unit.',
+          null,
+          'PROJECT_CODE_CONFLICT'
+        );
+      }
+      throw err;
+    }
+  }
+
+  throw ApiError.conflict('Kode project bentrok saat disimpan. Silakan coba lagi.', null, 'PROJECT_CODE_CONFLICT');
 };
 
 const updateProject = async (id, payload, actor, ipAddress = null) => {

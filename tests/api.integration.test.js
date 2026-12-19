@@ -117,6 +117,59 @@ describe('Timesheet Backend API Integration Tests', () => {
       expect(listRes.body.data.some((project) => project.id === createRes.body.data.id)).toBe(true);
     });
 
+    it('creates projects concurrently on the same unit with unique backend-generated codes', async () => {
+      const unitId = 'UNIT-001';
+      const requests = Array.from({ length: 5 }, (_, i) =>
+        request(app)
+          .post(`${API}/projects`)
+          .set('Authorization', `Bearer ${adminAuth.access_token}`)
+          .send({
+            unit_id: unitId,
+            name: `Concurrent Project ${Date.now()}-${i}`,
+            project_type: 'PROJECT',
+          })
+      );
+
+      const results = await Promise.all(requests);
+      const codes = [];
+      for (const res of results) {
+        expect(res.status).toBe(201);
+        expect(res.body.success).toBe(true);
+        expect(res.body.data.code).toMatch(/^PRJ-[A-Z0-9]+-\d+$/);
+        expect(res.body.data.unit_id).toBe(unitId);
+        codes.push(res.body.data.code);
+      }
+
+      expect(new Set(codes).size).toBe(codes.length);
+    });
+
+    it('creates projects concurrently on different units without cross-unit code collision for distinct prefixes', async () => {
+      const [itRes, rmRes] = await Promise.all([
+        request(app)
+          .post(`${API}/projects`)
+          .set('Authorization', `Bearer ${adminAuth.access_token}`)
+          .send({
+            unit_id: 'UNIT-001',
+            name: `Concurrent IT ${Date.now()}`,
+            project_type: 'PROJECT',
+          }),
+        request(app)
+          .post(`${API}/projects`)
+          .set('Authorization', `Bearer ${adminAuth.access_token}`)
+          .send({
+            unit_id: 'UNIT-002',
+            name: `Concurrent RM ${Date.now()}`,
+            project_type: 'PROJECT',
+          }),
+      ]);
+
+      expect(itRes.status).toBe(201);
+      expect(rmRes.status).toBe(201);
+      expect(itRes.body.data.code).toMatch(/^PRJ-IT-\d+$/);
+      expect(rmRes.body.data.code).toMatch(/^PRJ-[A-Z0-9]+-\d+$/);
+      expect(itRes.body.data.code).not.toBe(rmRes.body.data.code);
+    });
+
     it('auto-generates UNIT-004 and ROLE-004 sequences and supports manual id_nik', async () => {
       const unitRes = await request(app)
         .post(`${API}/units`)
