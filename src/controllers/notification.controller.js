@@ -3,25 +3,29 @@ const { successResponse } = require('../utils/response');
 const notificationService = require('../services/notification.service');
 
 const getNotifications = asyncHandler(async (req, res) => {
-  const data = await notificationService.getNotifications(req.user.id_nik);
+  const { items, unread_count } = await notificationService.getNotifications(req.user.id_nik);
   return successResponse(res, {
     message: 'Daftar notifikasi berhasil diambil',
-    data,
+    data: items,
+    meta: { unread_count },
   });
 });
 
 const markAsRead = asyncHandler(async (req, res) => {
-  const data = await notificationService.markAsRead(req.params.id, req.user.id_nik);
+  const { notification, unread_count } = await notificationService.markAsRead(req.params.id, req.user.id_nik);
   return successResponse(res, {
     message: 'Notifikasi ditandai telah dibaca',
-    data,
+    data: notification,
+    meta: { unread_count },
   });
 });
 
 const markAllAsRead = asyncHandler(async (req, res) => {
-  await notificationService.markAllAsRead(req.user.id_nik);
+  const { unread_count } = await notificationService.markAllAsRead(req.user.id_nik);
   return successResponse(res, {
     message: 'Semua notifikasi ditandai telah dibaca',
+    data: { unread_count },
+    meta: { unread_count },
   });
 });
 

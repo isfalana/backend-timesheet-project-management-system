@@ -312,7 +312,7 @@ describe('Timesheet Backend API Integration Tests', () => {
           project_id: projectId,
           assignee_id: staffIt1Auth.user.id_nik,
           title: 'Sinkronisasi Data Pasien Rawat Jalan',
-          description: 'Memastikan mapping data pasien berjalan lintas hari',
+          description: 'Memastikan mapping data pasien berjalan lintas hari agar integrasi SIMRS stabil dan dapat dipantau lintas unit.',
           target: '100% endpoint lolos uji',
           priority: 'HIGH',
           estimated_minutes: 600,
@@ -360,7 +360,7 @@ describe('Timesheet Backend API Integration Tests', () => {
           task_id: taskId,
           work_date: '2026-11-25',
           duration_minutes: 240,
-          description: 'Menyelesaikan mapping payload pasien',
+          description: 'Menyelesaikan mapping payload pasien rawat jalan termasuk validasi field wajib dan penyesuaian format tanggal.',
           progress_percent: 40,
           obstacles: 'Menunggu contoh response API lab',
           next_reminder: 'Lanjutkan testing error handling',
@@ -378,7 +378,7 @@ describe('Timesheet Backend API Integration Tests', () => {
           task_id: taskId,
           work_date: '2026-11-28',
           duration_minutes: 300,
-          description: 'Implementasi handler dan retry sinkronisasi',
+          description: 'Implementasi handler dan retry sinkronisasi untuk menangani timeout BPJS serta memastikan data tetap konsisten.',
           progress_percent: 80,
         });
       expect(wl2.status).toBe(201);
@@ -390,7 +390,7 @@ describe('Timesheet Backend API Integration Tests', () => {
           task_id: taskId,
           work_date: '2026-11-28',
           duration_minutes: 240,
-          description: 'Lembur integrasi pengujian end-to-end',
+          description: 'Lembur integrasi pengujian end-to-end untuk memastikan seluruh alur sinkronisasi berjalan sesuai skenario.',
           progress_percent: 95,
         });
       expect(wl3Warn.status).toBe(201);
@@ -431,7 +431,7 @@ describe('Timesheet Backend API Integration Tests', () => {
           task_id: taskId,
           work_date: '2026-11-28',
           duration_minutes: 1000,
-          description: 'Harus ditolak karena melebihi 24 jam',
+          description: 'Pengujian batas durasi harian yang harus ditolak karena total durasi melebihi 24 jam dalam satu tanggal kerja.',
           progress_percent: 100,
         });
       expect(wl4Exceed.status).toBe(422);
@@ -510,6 +510,182 @@ describe('Timesheet Backend API Integration Tests', () => {
         .send({ status: 'APPROVED', note: 'Revisi terverifikasi' });
       expect(finalApprove.status).toBe(200);
       expect(finalApprove.body.data.status).toBe('APPROVED');
+    });
+  });
+
+  describe('Poin 6 - Submit guard untuk subtask incomplete', () => {
+    let p6ProjectId;
+    let p6TaskId;
+    let p6SubA;
+    let p6SubB;
+    let p6TaskId2;
+    let p6Sub2A;
+    let p6Sub2B;
+
+    it('menolak submit status saat ada subtask belum selesai, lalu menerima saat semua selesai', async () => {
+      const projRes = await request(app)
+        .post(`${API}/projects`)
+        .set('Authorization', `Bearer ${kepalaItAuth.access_token}`)
+        .send({
+          name: 'P6 Guard Project',
+          project_type: 'PROJECT',
+          start_date: '2026-12-01',
+          end_date: '2026-12-31',
+          target_completion_percent: 100,
+          current_progress_percent: 0,
+        });
+      expect(projRes.status).toBe(201);
+      p6ProjectId = projRes.body.data.id;
+
+      const addMemberRes = await request(app)
+        .post(`${API}/projects/${p6ProjectId}/members`)
+        .set('Authorization', `Bearer ${kepalaItAuth.access_token}`)
+        .send({ user_id: staffIt1Auth.user.id_nik, membership_role: 'CONTRIBUTOR' });
+      expect(addMemberRes.status).toBe(201);
+
+      const taskRes = await request(app)
+        .post(`${API}/tasks`)
+        .set('Authorization', `Bearer ${kepalaItAuth.access_token}`)
+        .send({
+          project_id: p6ProjectId,
+          assignee_id: staffIt1Auth.user.id_nik,
+          title: 'Task P6 Submit Guard',
+          priority: 'MEDIUM',
+          start_date: '2026-12-01',
+          deadline: '2026-12-10',
+          subtasks: [{ title: 'Subtask A' }, { title: 'Subtask B' }],
+        });
+      expect(taskRes.status).toBe(201);
+      p6TaskId = taskRes.body.data.id;
+      p6SubA = taskRes.body.data.subtasks[0].id;
+      p6SubB = taskRes.body.data.subtasks[1].id;
+
+      // Bawa task ke IN_PROGRESS dulu (flow normal)
+      const inProgressRes = await request(app)
+        .patch(`${API}/tasks/${p6TaskId}/status`)
+        .set('Authorization', `Bearer ${staffIt1Auth.access_token}`)
+        .send({ status: 'IN_PROGRESS' });
+      expect(inProgressRes.status).toBe(200);
+
+      // 1 incomplete (belum ada yang complete) -> submit ditolak
+      const submitBlocked = await request(app)
+        .patch(`${API}/tasks/${p6TaskId}/status`)
+        .set('Authorization', `Bearer ${staffIt1Auth.access_token}`)
+        .send({ status: 'SUBMITTED', note: 'coba submit' });
+      expect(submitBlocked.status).toBe(400);
+      expect(submitBlocked.body.error.message).toMatch(/Semua subtask harus selesai/);
+      expect(submitBlocked.body.error.message).toMatch(/0\/2/);
+
+      // Pastikan status tidak berubah
+      const detailAfterBlocked = await request(app)
+        .get(`${API}/tasks/${p6TaskId}`)
+        .set('Authorization', `Bearer ${staffIt1Auth.access_token}`);
+      expect(detailAfterBlocked.status).toBe(200);
+      expect(detailAfterBlocked.body.data.status).toBe('IN_PROGRESS');
+
+      // Selesaikan 1 saja -> masih ditolak
+      const doneA = await request(app)
+        .patch(`${API}/tasks/${p6TaskId}/subtasks/${p6SubA}`)
+        .set('Authorization', `Bearer ${staffIt1Auth.access_token}`)
+        .send({ is_completed: true });
+      expect(doneA.status).toBe(200);
+
+      const submitBlocked2 = await request(app)
+        .patch(`${API}/tasks/${p6TaskId}/status`)
+        .set('Authorization', `Bearer ${staffIt1Auth.access_token}`)
+        .send({ status: 'SUBMITTED' });
+      expect(submitBlocked2.status).toBe(400);
+      expect(submitBlocked2.body.error.message).toMatch(/1\/2/);
+
+      // Selesaikan semua -> submit berhasil
+      const doneB = await request(app)
+        .patch(`${API}/tasks/${p6TaskId}/subtasks/${p6SubB}`)
+        .set('Authorization', `Bearer ${staffIt1Auth.access_token}`)
+        .send({ is_completed: true });
+      expect(doneB.status).toBe(200);
+
+      const submitOk = await request(app)
+        .patch(`${API}/tasks/${p6TaskId}/status`)
+        .set('Authorization', `Bearer ${staffIt1Auth.access_token}`)
+        .send({ status: 'SUBMITTED', note: 'semua subtask selesai' });
+      expect(submitOk.status).toBe(200);
+      expect(submitOk.body.data.status).toBe('SUBMITTED');
+    });
+
+    it('menolak worklog mark_submitted saat subtask incomplete, lalu menerima saat semua complete', async () => {
+      const taskRes = await request(app)
+        .post(`${API}/tasks`)
+        .set('Authorization', `Bearer ${kepalaItAuth.access_token}`)
+        .send({
+          project_id: p6ProjectId,
+          assignee_id: staffIt1Auth.user.id_nik,
+          title: 'Task P6 Mark Submitted Guard',
+          priority: 'MEDIUM',
+          start_date: '2026-12-01',
+          deadline: '2026-12-10',
+          subtasks: [{ title: 'Subtask 2A' }, { title: 'Subtask 2B' }],
+        });
+      expect(taskRes.status).toBe(201);
+      p6TaskId2 = taskRes.body.data.id;
+      p6Sub2A = taskRes.body.data.subtasks[0].id;
+      p6Sub2B = taskRes.body.data.subtasks[1].id;
+
+      // mark_submitted saat incomplete -> ditolak
+      const wlBlocked = await request(app)
+        .post(`${API}/worklogs`)
+        .set('Authorization', `Bearer ${staffIt1Auth.access_token}`)
+        .send({
+          task_id: p6TaskId2,
+          work_date: '2026-12-02',
+          duration_minutes: 60,
+          description: 'Mencoba kirim worklog sekaligus submit padahal subtask belum selesai semua, ini harus ditolak server.',
+          progress_percent: 50,
+          mark_submitted: true,
+        });
+      expect(wlBlocked.status).toBe(400);
+      expect(wlBlocked.body.error.message).toMatch(/Semua subtask harus selesai/);
+      expect(wlBlocked.body.error.message).toMatch(/0\/2/);
+
+      // Pastikan task tidak berubah ke SUBMITTED dan worklog tidak tercatat (transaksi rollback)
+      const detailAfter = await request(app)
+        .get(`${API}/tasks/${p6TaskId2}`)
+        .set('Authorization', `Bearer ${staffIt1Auth.access_token}`);
+      expect(detailAfter.status).toBe(200);
+      expect(detailAfter.body.data.status).toBe('DRAFT');
+      expect(detailAfter.body.data.worklogs || []).toHaveLength(0);
+
+      // Complete semua subtask
+      const done2A = await request(app)
+        .patch(`${API}/tasks/${p6TaskId2}/subtasks/${p6Sub2A}`)
+        .set('Authorization', `Bearer ${staffIt1Auth.access_token}`)
+        .send({ is_completed: true });
+      expect(done2A.status).toBe(200);
+      const done2B = await request(app)
+        .patch(`${API}/tasks/${p6TaskId2}/subtasks/${p6Sub2B}`)
+        .set('Authorization', `Bearer ${staffIt1Auth.access_token}`)
+        .send({ is_completed: true });
+      expect(done2B.status).toBe(200);
+
+      // mark_submitted saat complete -> berhasil (transisi DRAFT->SUBMITTED diizinkan)
+      const wlOk = await request(app)
+        .post(`${API}/worklogs`)
+        .set('Authorization', `Bearer ${staffIt1Auth.access_token}`)
+        .send({
+          task_id: p6TaskId2,
+          work_date: '2026-12-02',
+          duration_minutes: 60,
+          description: 'Semua subtask sudah selesai dan worklog ini dikirim bersama permintaan submit untuk review kepala unit.',
+          progress_percent: 100,
+          mark_submitted: true,
+        });
+      expect(wlOk.status).toBe(201);
+      expect(wlOk.body.data.task_id).toBe(p6TaskId2);
+
+      const detailAfterOk = await request(app)
+        .get(`${API}/tasks/${p6TaskId2}`)
+        .set('Authorization', `Bearer ${staffIt1Auth.access_token}`);
+      expect(detailAfterOk.status).toBe(200);
+      expect(detailAfterOk.body.data.status).toBe('SUBMITTED');
     });
   });
 
@@ -679,7 +855,7 @@ describe('Timesheet Backend API Integration Tests', () => {
           task_id: routineTaskId,
           work_date: '2026-11-30',
           duration_minutes: 30,
-          description: 'Mencatat pemeriksaan aktivitas rutin',
+          description: 'Mencatat pemeriksaan aktivitas rutin harian untuk memastikan checklist operasional terdokumentasi dengan lengkap.',
           progress_percent: 0,
         });
       expect(routineWorklog.status).toBe(201);
@@ -766,6 +942,13 @@ describe('Timesheet Backend API Integration Tests', () => {
       expect(notifRes.status).toBe(200);
       expect(notifRes.body.success).toBe(true);
       expect(Array.isArray(notifRes.body.data)).toBe(true);
+      expect(typeof notifRes.body.meta?.unread_count).toBe('number');
+      // Poin 7: Kepala Unit menugaskan task ke staffIt1 pada describe sebelumnya.
+      expect(
+        notifRes.body.data.some(
+          (n) => n.id_nik === staffIt1Auth.user.id_nik && n.type === 'TASK_ASSIGNED' && n.id_task
+        )
+      ).toBe(true);
 
       const readAllRes = await request(app)
         .patch(`${API}/notifications/read-all`)

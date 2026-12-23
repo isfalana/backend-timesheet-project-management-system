@@ -134,10 +134,40 @@ const uploadAttachmentSchema = {
   }),
 };
 
+const createTasksBulkSchema = {
+  body: z.object({
+    project_id: uuidSchema,
+    template_id: uuidSchema.nullable().optional(),
+    assignee_ids: z.array(nikSchema).max(50).optional().default([]),
+    title: z.string().trim().min(2).max(200),
+    description: z.string().trim().max(4000).nullable().optional(),
+    target: z.string().trim().max(2000).nullable().optional(),
+    work_mode: z.enum(WORK_MODE_LIST).optional(),
+    priority: z.enum(PRIORITY_LIST).default('MEDIUM'),
+    status: z.enum(['DRAFT', 'IN_PROGRESS']).default('DRAFT'),
+    progress_percent: z.coerce.number().int().min(0).max(100).default(0),
+    estimated_minutes: z.coerce.number().int().min(0).max(100000).nullable().optional(),
+    start_date: dateOnlySchema.nullable().optional(),
+    deadline: dateOnlySchema.nullable().optional(),
+    reminder_note: z.string().trim().max(1000).nullable().optional(),
+    subtasks: z
+      .array(
+        z.object({
+          title: z.string().trim().min(1).max(200),
+          sort_order: z.coerce.number().int().min(0).optional(),
+        })
+      )
+      .max(50)
+      .optional(),
+    client_request_id: z.string().trim().min(8).max(100).optional(),
+  }),
+};
+
 module.exports = {
   listTasksSchema,
   taskIdSchema: { params: idParamSchema },
   createTaskSchema,
+  createTasksBulkSchema,
   updateTaskSchema,
   changeTaskStatusSchema,
   createSubtaskSchema,

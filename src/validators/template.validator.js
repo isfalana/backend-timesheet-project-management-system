@@ -55,10 +55,23 @@ const createTaskFromTemplateSchema = {
   }),
 };
 
+const createTasksFromTemplateBulkSchema = {
+  params: idParamSchema,
+  body: z.object({
+    project_id: uuidSchema,
+    assignee_ids: z.array(nikSchema).max(50).optional().default([]),
+    title: z.string().trim().min(2).max(200).optional(),
+    deadline: dateOnlySchema.nullable().optional(),
+    start_date: dateOnlySchema.nullable().optional(),
+    client_request_id: z.string().trim().min(8).max(100).optional(),
+  }),
+};
+
 module.exports = {
   listTemplatesSchema,
   templateIdSchema: { params: idParamSchema },
   createTemplateSchema,
   updateTemplateSchema,
   createTaskFromTemplateSchema,
+  createTasksFromTemplateBulkSchema,
 };

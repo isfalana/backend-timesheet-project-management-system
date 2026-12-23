@@ -262,6 +262,26 @@ const getTaskById = async (id, actor) => {
   return task;
 };
 
+// Poin 8: idempotency best-effort in-memory (tanpa schema). Cukup untuk double-submit/retry cepat.
+const bulkCreateCache = new Map();
+const BULK_CREATE_CACHE_TTL_MS = 5 * 60 * 1000;
+const getBulkCache = (key) => {
+  if (!key) return null;
+  const entry = bulkCreateCache.get(key);
+  if (!entry) return null;
+  if (entry.expiresAt < Date.now()) { bulkCreateCache.delete(key); return null; }
+  return entry.value;
+};
+const setBulkCache = (key, value) => {
+  if (!key) return;
+  bulkCreateCache.set(key, { value, expiresAt: Date.now() + BULK_CREATE_CACHE_TTL_MS });
+  // bersihkan entri lama sederhana
+  if (bulkCreateCache.size > 200) {
+    const now = Date.now();
+    for (const [k,v] of bulkCreateCache.entries()) { if (v.expiresAt < now) bulkCreateCache.delete(k); }
+  }
+};
+
 const createTask = async (payload, actor, ipAddress = null) => {
   const actorRole = getRoleName(actor);
   const createdTaskId = await sequelize.transaction(async (t) => {
@@ -382,10 +402,85 @@ const createTask = async (payload, actor, ipAddress = null) => {
       transaction: t,
     });
 
+    // Poin 7: notifikasi penugasan task ke assignee (bukan ke diri sendiri).
+    if (assigneeId && assigneeId !== actor.id_nik) {
+      await createNotification(
+        {
+          id_nik: assigneeId,
+          id_task: task.id,
+          title: 'Penugasan Tugas Baru',
+          body: `Anda ditugaskan pada tugas "${task.title}" oleh ${actor.nama_karyawan || 'atasan Anda'}.`,
+          type: 'TASK_ASSIGNED',
+        },
+        { transaction: t }
+      );
+    }
+
     return task.id;
   });
 
   return Task.findByPk(createdTaskId, { include: TASK_DETAIL_INCLUDE });
+};
+
+/**
+ * Poin 8: Buat satu task terpisah per PIC (assignee).
+ * - Tanpa assignee_ids => 1 task tanpa PIC (perilaku existing).
+ * - Dengan assignee_ids => 1 task per PIC, diproses per item (partial success).
+ * - client_request_id (opsional) => best-effort idempotency in-memory untuk double-submit.
+ */
+const createTasksBulk = async (payload, actor, ipAddress = null) => {
+  const clientRequestId = payload.client_request_id ? String(payload.client_request_id).trim() : null;
+  const cacheKey = clientRequestId ? `${actor.id_nik}:${clientRequestId}` : null;
+  const cached = getBulkCache(cacheKey);
+  if (cached) return { ...cached, idempotent_replay: true };
+
+  const rawIds = Array.isArray(payload.assignee_ids) ? payload.assignee_ids : [];
+  let uniqueIds = Array.from(new Set(rawIds.filter(Boolean)));
+  // Staff hanya boleh membuat task untuk dirinya sendiri.
+  const actorRole = getRoleName(actor);
+  if (actorRole === ROLES.STAFF) {
+    uniqueIds = uniqueIds.length > 0 ? [actor.id_nik] : [];
+  }
+
+  // Tidak ada PIC => satu task seperti biasa
+  if (uniqueIds.length === 0) {
+    const task = await createTask({ ...payload, assignee_id: payload.assignee_id || null }, actor, ipAddress);
+    const result = {
+      mode: 'SINGLE',
+      created_count: 1,
+      failed_count: 0,
+      created: [{ assignee_id: task.assignee_id || null, task }],
+      failed: [],
+    };
+    setBulkCache(cacheKey, result);
+    return result;
+  }
+
+  const created = [];
+  const failed = [];
+  for (const assigneeId of uniqueIds) {
+    try {
+      const task = await createTask({ ...payload, assignee_id: assigneeId }, actor, ipAddress);
+      created.push({ assignee_id: assigneeId, task });
+    } catch (err) {
+      failed.push({
+        assignee_id: assigneeId,
+        message: err?.message || 'Gagal membuat tugas',
+        code: err?.code || 'TASK_CREATE_FAILED',
+      });
+    }
+  }
+
+  const result = {
+    mode: 'BULK_PER_ASSIGNEE',
+    created_count: created.length,
+    failed_count: failed.length,
+    created,
+    failed,
+  };
+  // Cache hanya hasil final (termasuk partial) agar double-submit identik tidak menduplikasi.
+  setBulkCache(cacheKey, result);
+  return result;
 };
 
 const updateTask = async (id, payload, actor, ipAddress = null) => {
@@ -397,6 +492,7 @@ const updateTask = async (id, payload, actor, ipAddress = null) => {
     }
 
     await assertTaskAccess(task, actor, { write: true });
+    const prevAssigneeId = task.assignee_id;
 
     if (payload.assignee_id !== undefined) {
       if (actorRole === ROLES.STAFF && payload.assignee_id !== actor.id_nik) {
@@ -449,6 +545,25 @@ const updateTask = async (id, payload, actor, ipAddress = null) => {
       ipAddress,
       transaction: t,
     });
+
+    // Poin 7: notifikasi saat assignee berubah.
+    if (
+      payload.assignee_id !== undefined &&
+      payload.assignee_id &&
+      payload.assignee_id !== prevAssigneeId &&
+      payload.assignee_id !== actor.id_nik
+    ) {
+      await createNotification(
+        {
+          id_nik: payload.assignee_id,
+          id_task: task.id,
+          title: 'Penugasan Tugas Baru',
+          body: `Anda ditugaskan pada tugas "${task.title}" oleh ${actor.nama_karyawan || 'atasan Anda'}.`,
+          type: 'TASK_ASSIGNED',
+        },
+        { transaction: t }
+      );
+    }
   });
 
   return Task.findByPk(id, { include: TASK_DETAIL_INCLUDE });
@@ -498,7 +613,9 @@ const changeTaskStatus = async (id, payload, actor, ipAddress = null) => {
         });
         if (completedSubtasks < totalSubtasks) {
           throw ApiError.badRequest(
-            `Semua subtask harus selesai sebelum tugas ${nextStatus === TASK_STATUS.SUBMITTED ? 'dikirim untuk persetujuan' : 'disetujui'} (${completedSubtasks}/${totalSubtasks} selesai)`
+            `Semua subtask harus selesai sebelum tugas ${nextStatus === TASK_STATUS.SUBMITTED ? 'dikirim untuk persetujuan' : 'disetujui'} (${completedSubtasks}/${totalSubtasks} selesai)`,
+            { completed_subtasks: completedSubtasks, total_subtasks: totalSubtasks },
+            'SUBTASKS_INCOMPLETE'
           );
         }
       }
@@ -507,11 +624,12 @@ const changeTaskStatus = async (id, payload, actor, ipAddress = null) => {
     const prevStatus = task.status;
     const prevProgress = task.progress_percent;
     const subtaskProgress = await getSubtaskProgress(task.id, t);
+    // A1: bila ada subtask, progress otomatis dari subtask (bukan manual).
     const nextProgress =
-      payload.progress_percent !== undefined
-        ? payload.progress_percent
-        : subtaskProgress !== null
-          ? subtaskProgress
+      subtaskProgress !== null
+        ? subtaskProgress
+        : payload.progress_percent !== undefined
+          ? payload.progress_percent
           : nextStatus === TASK_STATUS.APPROVED && prevProgress < 100
             ? 100
             : prevProgress;
@@ -844,6 +962,7 @@ module.exports = {
   getRevisionTasks,
   getTaskById,
   createTask,
+  createTasksBulk,
   updateTask,
   changeTaskStatus,
   deleteTask,

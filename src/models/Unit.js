@@ -22,6 +22,10 @@ module.exports = (sequelize) => {
         type: DataTypes.STRING(150),
         allowNull: false,
       },
+      code_prefix: {
+        type: DataTypes.STRING(20),
+        allowNull: true,
+      },
     },
     {
       tableName: 'unit',

@@ -86,7 +86,10 @@ const abbreviateUnitName = (name) => {
 
 const buildProjectCode = async (unit, options = {}) => {
   const { transaction = null } = options;
-  const unitCode = abbreviateUnitName(unit.nama_unit);
+  // Sumber utama: prefix resmi unit (Poin 4). Fallback ke aturan nama hanya untuk unit legacy
+  // yang belum memiliki code_prefix (sebelum migration/backfill). Jangan ubah project lama.
+  const officialPrefix = String(unit.code_prefix || '').trim().toUpperCase();
+  const unitCode = officialPrefix || abbreviateUnitName(unit.nama_unit);
   const prefix = `PRJ-${unitCode}-`;
 
   const existing = await Project.findAll({
@@ -125,7 +128,7 @@ const MEMBER_INCLUDE = [
   {
     model: User,
     as: 'user',
-    attributes: ['id_nik', 'nama_karyawan', 'id_unit', 'is_active'],
+    attributes: ['id_nik', 'nama_karyawan', 'id_unit'],
     include: [
       { model: Role, as: 'role', attributes: ['id_role', 'nama_role'] },
       { model: Unit, as: 'unit', attributes: ['id_unit', 'nama_unit'] },
@@ -350,8 +353,12 @@ const isProjectCodeUniqueError = (err) => {
 };
 
 const createProject = async (payload, actor, ipAddress = null) => {
+  const actorRole = getRoleName(actor);
+  if (actorRole !== ROLES.ADMIN && actorRole !== ROLES.KEPALA_UNIT) {
+    throw ApiError.forbidden('Anda tidak memiliki akses untuk membuat project');
+  }
   const unitId =
-    getRoleName(actor) === ROLES.ADMIN
+    actorRole === ROLES.ADMIN
       ? payload.unit_id || actor.id_unit
       : resolveUnitScope(actor, payload.unit_id);
 
@@ -436,7 +443,11 @@ const updateProject = async (id, payload, actor, ipAddress = null) => {
     throw ApiError.notFound('Project tidak ditemukan');
   }
 
-  if (getRoleName(actor) !== ROLES.ADMIN && project.unit_id !== actor.id_unit) {
+  const actorRole = getRoleName(actor);
+  if (actorRole !== ROLES.ADMIN && actorRole !== ROLES.KEPALA_UNIT) {
+    throw ApiError.forbidden('Anda tidak memiliki akses untuk mengubah project');
+  }
+  if (actorRole === ROLES.KEPALA_UNIT && project.unit_id !== actor.id_unit) {
     throw ApiError.forbidden('Anda hanya dapat mengubah project di unit Anda');
   }
 
@@ -466,7 +477,11 @@ const deleteProject = async (id, actor, ipAddress = null) => {
     throw ApiError.notFound('Project tidak ditemukan');
   }
 
-  if (getRoleName(actor) !== ROLES.ADMIN && project.unit_id !== actor.id_unit) {
+  const actorRole = getRoleName(actor);
+  if (actorRole !== ROLES.ADMIN && actorRole !== ROLES.KEPALA_UNIT) {
+    throw ApiError.forbidden('Anda tidak memiliki akses untuk menghapus project');
+  }
+  if (actorRole === ROLES.KEPALA_UNIT && project.unit_id !== actor.id_unit) {
     throw ApiError.forbidden('Anda hanya dapat menghapus project di unit Anda');
   }
 
@@ -506,7 +521,8 @@ const addProjectMember = async (projectId, payload, actor, ipAddress = null) => 
   const user = await User.findByPk(payload.user_id, {
     include: [{ model: Role, as: 'role', attributes: ['id_role', 'nama_role'] }],
   });
-  if (!user || !user.is_active) {
+  // User memakai soft-delete (deleted_at), bukan kolom is_active.
+  if (!user || user.deleted_at) {
     throw ApiError.badRequest('User tidak ditemukan atau tidak aktif');
   }
   if (user.id_unit !== project.unit_id) {

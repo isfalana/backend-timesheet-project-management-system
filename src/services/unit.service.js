@@ -174,7 +174,25 @@ const promoteUserAsHead = async (nikKaryawan, idUnit, transaction) => {
   );
 };
 
+const normalizeCodePrefix = (value) => {
+  if (value === undefined || value === null) return value;
+  const normalized = String(value).trim().toUpperCase();
+  return normalized || null;
+};
+
+const isUnitCodePrefixUniqueError = (err) => {
+  if (!err || err.name !== 'SequelizeUniqueConstraintError') return false;
+  const fields = err.fields || {};
+  if (fields.code_prefix) return true;
+  return Array.isArray(err.errors) && err.errors.some((e) => e.path === 'code_prefix');
+};
+
 const createUnit = async (payload, actorId, ipAddress = null) => {
+  const codePrefix = normalizeCodePrefix(payload.code_prefix);
+  if (!codePrefix) {
+    throw ApiError.badRequest('Prefix kode unit wajib diisi');
+  }
+
   const createdIdUnit = await sequelize.transaction(async (t) => {
     let workspaceId = payload.workspace_id;
     if (!workspaceId) {
@@ -192,14 +210,23 @@ const createUnit = async (payload, actorId, ipAddress = null) => {
       if (!ws) throw ApiError.notFound('Workspace tidak ditemukan');
     }
 
-    const unit = await Unit.create(
-      {
-        workspace_id: workspaceId,
-        nama_unit: payload.nama_unit,
-        nik_karyawan: null,
-      },
-      { transaction: t }
-    );
+    let unit;
+    try {
+      unit = await Unit.create(
+        {
+          workspace_id: workspaceId,
+          nama_unit: payload.nama_unit,
+          code_prefix: codePrefix,
+          nik_karyawan: null,
+        },
+        { transaction: t }
+      );
+    } catch (err) {
+      if (isUnitCodePrefixUniqueError(err)) {
+        throw ApiError.conflict('Prefix kode unit sudah digunakan oleh unit lain', null, 'UNIT_CODE_PREFIX_CONFLICT');
+      }
+      throw err;
+    }
 
     if (payload.nik_karyawan) {
       await promoteUserAsHead(payload.nik_karyawan, unit.id_unit, t);
@@ -211,7 +238,7 @@ const createUnit = async (payload, actorId, ipAddress = null) => {
       action: 'UNIT_CREATED',
       entityType: 'unit',
       entityId: unit.id_unit,
-      metadata: { nama_unit: unit.nama_unit, nik_karyawan: payload.nik_karyawan || null },
+      metadata: { nama_unit: unit.nama_unit, code_prefix: unit.code_prefix, nik_karyawan: payload.nik_karyawan || null },
       ipAddress,
       transaction: t,
     });
@@ -241,10 +268,24 @@ const updateUnit = async (idUnit, payload, actorId, ipAddress = null) => {
 
     const updates = {};
     if (payload.nama_unit !== undefined) updates.nama_unit = payload.nama_unit;
+    if (payload.code_prefix !== undefined) {
+      const codePrefix = normalizeCodePrefix(payload.code_prefix);
+      if (!codePrefix) {
+        throw ApiError.badRequest('Prefix kode unit tidak boleh kosong');
+      }
+      updates.code_prefix = codePrefix;
+    }
     if (payload.nik_karyawan !== undefined) updates.nik_karyawan = payload.nik_karyawan;
 
     if (Object.keys(updates).length > 0) {
-      await unit.update(updates, { transaction: t });
+      try {
+        await unit.update(updates, { transaction: t });
+      } catch (err) {
+        if (isUnitCodePrefixUniqueError(err)) {
+          throw ApiError.conflict('Prefix kode unit sudah digunakan oleh unit lain', null, 'UNIT_CODE_PREFIX_CONFLICT');
+        }
+        throw err;
+      }
     }
 
     await recordActivity({
