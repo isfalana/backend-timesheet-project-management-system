@@ -7,6 +7,7 @@ const {
   listTasksSchema,
   taskIdSchema,
   createTaskSchema,
+  createTasksBulkSchema,
   updateTaskSchema,
   changeTaskStatusSchema,
   createSubtaskSchema,
@@ -24,6 +25,7 @@ router.use(authenticate);
 router.get('/', validate(listTasksSchema), taskController.listTasks);
 router.get('/revisions', validate(listTasksSchema), taskController.listRevisionTasks);
 router.post('/', validate(createTaskSchema), taskController.createTask);
+router.post('/bulk', validate(createTasksBulkSchema), taskController.createTasksBulk);
 
 router.get('/:id', validate(taskIdSchema), taskController.getTaskById);
 router.patch('/:id', validate(updateTaskSchema), taskController.updateTask);

@@ -1,13 +1,14 @@
 const { Op } = require('sequelize');
-const { sequelize, Worklog, Task, Project, Unit, User, ProgressHistory } = require('../models');
+const { sequelize, Worklog, Task, Project, Unit, User, ProgressHistory, ProjectMember, Subtask } = require('../models');
 const { ROLES, getRoleName } = require('../constants/roles');
-const { TASK_STATUS, WORKLOG_APPROVAL_STATUS } = require('../constants/statuses');
+const { TASK_STATUS, WORKLOG_APPROVAL_STATUS, ALLOWED_TASK_TRANSITIONS } = require('../constants/statuses');
 const ApiError = require('../utils/ApiError');
 const { resolveUnitScope } = require('../middleware/authorize');
 const { getPaginationParams, buildPaginationMeta } = require('../utils/pagination');
 const { getTodayJakarta, addDaysToDateString } = require('../utils/date');
 const settingService = require('./setting.service');
 const { recordActivity } = require('./audit.service');
+const { createNotification } = require('./notification.service');
 const { getSubtaskProgress } = require('./subtask-progress.service');
 
 const WORKLOG_INCLUDE = [
@@ -174,15 +175,77 @@ const createWorklog = async (payload, actor, ipAddress = null) => {
       throw ApiError.forbidden('Anda tidak dapat mencatat worklog pada task unit lain');
     }
 
-    if (actorRole === ROLES.STAFF && task.assignee_id !== actor.id_nik && task.created_by !== actor.id_nik) {
-      throw ApiError.forbidden('Anda hanya dapat mencatat worklog pada task yang ditugaskan kepada Anda');
+    // Poin 6: Kepala Unit read-only pada worklog orang lain (hanya lihat/review).
+    if (actorRole === ROLES.KEPALA_UNIT) {
+      throw ApiError.forbidden('Kepala Unit hanya dapat melihat/mereview worklog, bukan membuat worklog');
+    }
+
+    if (actorRole === ROLES.STAFF) {
+      const membership = await ProjectMember.findOne({
+        where: { project_id: task.project_id, user_id: actor.id_nik },
+        transaction: t,
+      });
+      if (!membership) {
+        throw ApiError.forbidden('Anda bukan anggota project ini');
+      }
+      if (membership.membership_role !== 'CONTRIBUTOR') {
+        throw ApiError.forbidden('Role anggota project Anda tidak memiliki izin membuat worklog');
+      }
+      if (task.assignee_id !== actor.id_nik && task.created_by !== actor.id_nik) {
+        throw ApiError.forbidden('Anda hanya dapat mencatat worklog pada task yang ditugaskan kepada Anda');
+      }
+    } else if (actorRole !== ROLES.ADMIN) {
+      throw ApiError.forbidden('Anda tidak memiliki akses untuk membuat worklog');
     }
 
     if (task.status === TASK_STATUS.APPROVED) {
       throw ApiError.badRequest('Task sudah berstatus APPROVED. Minta Kepala Unit membuka status ke REVISION terlebih dahulu sebelum menambah worklog.');
     }
 
-    const progressPercent = payload.progress_percent;
+    const subtaskProgress = await getSubtaskProgress(task.id, t);
+    const hasSubtasks = subtaskProgress !== null;
+    const prevProgress = Number(task.progress_percent || 0);
+    const progressPercent = hasSubtasks ? subtaskProgress : payload.progress_percent;
+
+    // A1: jika ada subtask, progress otomatis dari subtask (tidak manual).
+    // Jika tidak ada subtask, user boleh set manual (divalidasi monotonik untuk create baru).
+    if (!hasSubtasks) {
+      if (prevProgress >= 100 && progressPercent < 100) {
+        throw ApiError.badRequest('Progress tugas sudah 100% dan tidak dapat diturunkan');
+      }
+      if (prevProgress < 100 && progressPercent <= prevProgress) {
+        throw ApiError.badRequest(
+          `Progress terbaru harus lebih tinggi dari progress saat ini (${prevProgress}%), minimal ${Math.min(100, prevProgress + 1)}%`
+        );
+      }
+    }
+
+    // B1: validasi mark_submitted SEBELUM membuat worklog agar tidak ada side-effect saat ditolak.
+    let nextStatus = task.status;
+    if (payload.mark_submitted) {
+      const allowedNext = ALLOWED_TASK_TRANSITIONS[task.status] || [];
+      if (!allowedNext.includes(TASK_STATUS.SUBMITTED)) {
+        throw ApiError.badRequest(
+          `Tidak dapat mengirim task untuk review dari status ${task.status}`,
+          { current_status: task.status, allowed_next: allowedNext },
+          'INVALID_STATUS_TRANSITION'
+        );
+      }
+      const totalSubtasks = await Subtask.count({ where: { task_id: task.id }, transaction: t });
+      if (totalSubtasks > 0) {
+        const completedSubtasks = await Subtask.count({ where: { task_id: task.id, is_completed: true }, transaction: t });
+        if (completedSubtasks < totalSubtasks) {
+          throw ApiError.badRequest(
+            `Semua subtask harus selesai sebelum tugas dikirim untuk persetujuan (${completedSubtasks}/${totalSubtasks} selesai)`,
+            { completed_subtasks: completedSubtasks, total_subtasks: totalSubtasks },
+            'SUBTASKS_INCOMPLETE'
+          );
+        }
+      }
+      nextStatus = TASK_STATUS.SUBMITTED;
+    } else if (task.status === TASK_STATUS.DRAFT || task.status === TASK_STATUS.REVISION) {
+      nextStatus = TASK_STATUS.IN_PROGRESS;
+    }
 
     const dailyValidation = await validateDailyWorkHours({
       userId: actor.id_nik,
@@ -207,14 +270,6 @@ const createWorklog = async (payload, actor, ipAddress = null) => {
     );
 
     const prevStatus = task.status;
-    const prevProgress = task.progress_percent;
-    let nextStatus = task.status;
-
-    if (payload.mark_submitted) {
-      nextStatus = TASK_STATUS.SUBMITTED;
-    } else if (task.status === TASK_STATUS.DRAFT || task.status === TASK_STATUS.REVISION) {
-      nextStatus = TASK_STATUS.IN_PROGRESS;
-    }
 
     const taskUpdates = {
       status: nextStatus,
@@ -229,6 +284,24 @@ const createWorklog = async (payload, actor, ipAddress = null) => {
 
     await task.update(taskUpdates, { transaction: t });
     const actualMinutes = await recalculateTaskActualMinutes(task.id, t);
+
+    // Poin 7: emit TASK_SUBMITTED saat worklog mark_submitted berhasil mengubah task ke SUBMITTED.
+    // Policy sama dengan changeTaskStatus: kirim ke Kepala Unit (Unit.nik_karyawan), skip jika kosong/diri sendiri.
+    if (nextStatus === TASK_STATUS.SUBMITTED && prevStatus !== TASK_STATUS.SUBMITTED) {
+      const unit = await Unit.findByPk(task.unit_id, { transaction: t });
+      if (unit && unit.nik_karyawan && unit.nik_karyawan !== actor.id_nik) {
+        await createNotification(
+          {
+            id_nik: unit.nik_karyawan,
+            id_task: task.id,
+            title: 'Tugas Memerlukan Review',
+            body: `Tugas "${task.title}" telah diserahkan untuk direview.`,
+            type: 'TASK_SUBMITTED',
+          },
+          { transaction: t }
+        );
+      }
+    }
 
     await ProgressHistory.create(
       {
@@ -283,11 +356,25 @@ const updateWorklog = async (id, payload, actor, ipAddress = null) => {
       throw ApiError.notFound('Task terkait tidak ditemukan');
     }
 
-    if (actorRole === ROLES.KEPALA_UNIT && worklog.unit_id !== actor.id_unit) {
-      throw ApiError.forbidden('Anda tidak dapat mengubah worklog unit lain');
+    if (actorRole === ROLES.KEPALA_UNIT) {
+      throw ApiError.forbidden('Kepala Unit hanya dapat melihat/mereview worklog, bukan mengubah worklog');
     }
-    if (actorRole === ROLES.STAFF && worklog.user_id !== actor.id_nik) {
-      throw ApiError.forbidden('Anda hanya dapat mengubah worklog milik Anda sendiri');
+    if (actorRole === ROLES.STAFF) {
+      if (worklog.user_id !== actor.id_nik) {
+        throw ApiError.forbidden('Anda hanya dapat mengubah worklog milik Anda sendiri');
+      }
+      const membership = await ProjectMember.findOne({
+        where: { project_id: task.project_id, user_id: actor.id_nik },
+        transaction: t,
+      });
+      if (!membership || membership.membership_role !== 'CONTRIBUTOR') {
+        throw ApiError.forbidden('Anda tidak memiliki akses contributor pada project ini');
+      }
+      if (task.assignee_id !== actor.id_nik && task.created_by !== actor.id_nik) {
+        throw ApiError.forbidden('Anda hanya dapat mengubah worklog pada task yang ditugaskan kepada Anda');
+      }
+    } else if (actorRole !== ROLES.ADMIN) {
+      throw ApiError.forbidden('Anda tidak memiliki akses untuk mengubah worklog');
     }
     if (task.status === TASK_STATUS.APPROVED || worklog.approval_status === WORKLOG_APPROVAL_STATUS.APPROVED) {
       throw ApiError.forbidden('Worklog atau task yang sudah disetujui tidak dapat diubah');
@@ -296,10 +383,23 @@ const updateWorklog = async (id, payload, actor, ipAddress = null) => {
     const nextDate = payload.work_date || worklog.work_date;
     const nextDuration = payload.duration_minutes ?? worklog.duration_minutes;
     const subtaskProgress = await getSubtaskProgress(task.id, t);
+    const hasSubtasks = subtaskProgress !== null;
+    const nextProgress = hasSubtasks
+      ? subtaskProgress
+      : (payload.progress_percent ?? worklog.progress_percent);
+
+    // A1: lock progress saat ada subtask; manual hanya bila tidak ada subtask.
+    if (!hasSubtasks && payload.progress_percent !== undefined) {
+      const prevProgressValue = Number(task.progress_percent || 0);
+      if (prevProgressValue >= 100 && nextProgress < 100) {
+        throw ApiError.badRequest('Progress tugas sudah 100% dan tidak dapat diturunkan');
+      }
+      // Saat edit worklog, izinkan nilai sama/lebih tinggi; backend tidak memaksa > kecuali penurunan dari 100.
+    }
+
     const updates = {
       ...payload,
-      progress_percent:
-        payload.progress_percent ?? subtaskProgress ?? worklog.progress_percent,
+      progress_percent: nextProgress,
     };
 
     const dailyValidation = await validateDailyWorkHours({
@@ -364,11 +464,27 @@ const deleteWorklog = async (id, actor, ipAddress = null) => {
     }
     const task = await Task.findByPk(worklog.task_id, { transaction: t, lock: t.LOCK.UPDATE });
 
-    if (actorRole === ROLES.KEPALA_UNIT && worklog.unit_id !== actor.id_unit) {
-      throw ApiError.forbidden('Anda tidak dapat menghapus worklog unit lain');
+    if (actorRole === ROLES.KEPALA_UNIT) {
+      throw ApiError.forbidden('Kepala Unit hanya dapat melihat/mereview worklog, bukan menghapus worklog');
     }
-    if (actorRole === ROLES.STAFF && worklog.user_id !== actor.id_nik) {
-      throw ApiError.forbidden('Anda hanya dapat menghapus worklog milik Anda sendiri');
+    if (actorRole === ROLES.STAFF) {
+      if (worklog.user_id !== actor.id_nik) {
+        throw ApiError.forbidden('Anda hanya dapat menghapus worklog milik Anda sendiri');
+      }
+      if (task) {
+        const membership = await ProjectMember.findOne({
+          where: { project_id: task.project_id, user_id: actor.id_nik },
+          transaction: t,
+        });
+        if (!membership || membership.membership_role !== 'CONTRIBUTOR') {
+          throw ApiError.forbidden('Anda tidak memiliki akses contributor pada project ini');
+        }
+        if (task.assignee_id !== actor.id_nik && task.created_by !== actor.id_nik) {
+          throw ApiError.forbidden('Anda hanya dapat menghapus worklog pada task yang ditugaskan kepada Anda');
+        }
+      }
+    } else if (actorRole !== ROLES.ADMIN) {
+      throw ApiError.forbidden('Anda tidak memiliki akses untuk menghapus worklog');
     }
     if (
       worklog.approval_status === WORKLOG_APPROVAL_STATUS.APPROVED ||
@@ -427,6 +543,25 @@ const reviewWorklog = async (id, payload, actor, ipAddress = null) => {
       ipAddress,
       transaction: t,
     });
+
+    // Poin 7: notifikasi hasil review worklog ke pemilik worklog.
+    if (worklog.user_id && worklog.user_id !== actor.id_nik) {
+      const task = await Task.findByPk(worklog.task_id, { attributes: ['id', 'title'], transaction: t });
+      const taskTitle = task?.title || 'tugas';
+      const isRevision = payload.approval_status === WORKLOG_APPROVAL_STATUS.REVISION;
+      await createNotification(
+        {
+          id_nik: worklog.user_id,
+          id_task: worklog.task_id,
+          title: isRevision ? 'Worklog Perlu Revisi' : 'Worklog Disetujui',
+          body: isRevision
+            ? `Worklog pada tugas "${taskTitle}" perlu diperbaiki: ${(payload.review_note || '').trim() || 'Silakan cek catatan review.'}`
+            : `Worklog pada tugas "${taskTitle}" telah disetujui oleh ${actor.nama_karyawan || 'Kepala Unit'}.`,
+          type: isRevision ? 'WORKLOG_REVISION' : 'WORKLOG_APPROVED',
+        },
+        { transaction: t }
+      );
+    }
 
     return Worklog.findByPk(worklog.id, { include: WORKLOG_INCLUDE, transaction: t });
   });

@@ -28,7 +28,7 @@ const createWorklogSchema = {
     task_id: uuidSchema,
     work_date: dateOnlySchema,
     duration_minutes: z.coerce.number().int().min(1, 'Durasi minimal 1 menit').max(1440, 'Durasi maksimal 1440 menit per log'),
-    description: z.string().trim().min(3, 'Deskripsi pekerjaan wajib diisi').max(4000),
+    description: z.string().trim().min(100, 'Uraian pekerjaan minimal 100 karakter').max(4000),
     progress_percent: z.coerce.number().int().min(0).max(100),
     obstacles: z.string().trim().max(2000).nullable().optional(),
     next_reminder: z.string().trim().max(1000).nullable().optional(),
@@ -41,7 +41,7 @@ const updateWorklogSchema = {
   body: z.object({
     work_date: dateOnlySchema.optional(),
     duration_minutes: z.coerce.number().int().min(1).max(1440).optional(),
-    description: z.string().trim().min(3).max(4000).optional(),
+    description: z.string().trim().min(100, 'Uraian pekerjaan minimal 100 karakter').max(4000).optional(),
     progress_percent: z.coerce.number().int().min(0).max(100).optional(),
     obstacles: z.string().trim().max(2000).nullable().optional(),
     next_reminder: z.string().trim().max(1000).nullable().optional(),

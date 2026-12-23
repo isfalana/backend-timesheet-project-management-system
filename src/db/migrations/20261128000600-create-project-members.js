@@ -84,7 +84,6 @@ module.exports = {
         JOIN users u ON u.id_nik = t.assignee_id
         WHERE t.assignee_id IS NOT NULL
           AND u.deleted_at IS NULL
-          AND u.is_active = true
           AND u.id_unit = p.unit_id
 
         UNION
@@ -96,7 +95,6 @@ module.exports = {
         JOIN role r ON r.id_role = u.id_role
         WHERE t.created_by IS NOT NULL
           AND u.deleted_at IS NULL
-          AND u.is_active = true
           AND u.id_unit = p.unit_id
           AND r.nama_role = 'STAFF'
 
@@ -108,7 +106,6 @@ module.exports = {
         JOIN role r ON r.id_role = u.id_role
         WHERE p.created_by IS NOT NULL
           AND u.deleted_at IS NULL
-          AND u.is_active = true
           AND u.id_unit = p.unit_id
           AND r.nama_role = 'STAFF'
       ) src

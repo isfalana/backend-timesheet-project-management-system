@@ -26,6 +26,27 @@ const createTask = asyncHandler(async (req, res) => {
   });
 });
 
+const createTasksBulk = asyncHandler(async (req, res) => {
+  const result = await taskService.createTasksBulk(req.body, req.user, req.ip);
+  if (result.created_count === 0) {
+    return res.status(400).json({
+      success: false,
+      error: {
+        code: 'TASK_BULK_CREATE_FAILED',
+        message: result.failed[0]?.message || 'Gagal membuat task',
+        details: result,
+      },
+    });
+  }
+  return sendSuccess(res, {
+    statusCode: 201,
+    message: result.failed_count > 0
+      ? `Sebagian tugas berhasil dibuat (${result.created_count} berhasil, ${result.failed_count} gagal)`
+      : (result.created_count > 1 ? `${result.created_count} tugas berhasil dibuat` : 'Task berhasil dibuat'),
+    data: result,
+  });
+});
+
 const updateTask = asyncHandler(async (req, res) => {
   const task = await taskService.updateTask(req.params.id, req.body, req.user, req.ip);
   return sendSuccess(res, {
@@ -122,6 +143,7 @@ module.exports = {
   listRevisionTasks,
   getTaskById,
   createTask,
+  createTasksBulk,
   updateTask,
   changeTaskStatus,
   deleteTask,

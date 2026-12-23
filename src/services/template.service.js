@@ -1,11 +1,12 @@
 const { Op } = require('sequelize');
-const { sequelize, ActivityTemplate, Unit, User, Role, Project, Task, ProgressHistory } = require('../models');
+const { sequelize, ActivityTemplate, Unit, User, Role, Project, Task, ProgressHistory, ProjectMember } = require('../models');
 const { ROLES, getRoleName } = require('../constants/roles');
 const { TASK_STATUS, WORK_MODE } = require('../constants/statuses');
 const ApiError = require('../utils/ApiError');
 const { resolveUnitScope } = require('../middleware/authorize');
 const { getPaginationParams, buildPaginationMeta } = require('../utils/pagination');
 const { recordActivity } = require('./audit.service');
+const { createNotification } = require('./notification.service');
 
 const TEMPLATE_INCLUDE = [
   {
@@ -192,6 +193,19 @@ const createTaskFromTemplate = async (templateId, payload, actor, ipAddress = nu
       throw ApiError.badRequest('Template unit tidak cocok dengan unit project tujuan');
     }
 
+    if (actorRole === ROLES.STAFF) {
+      const membership = await ProjectMember.findOne({
+        where: { project_id: project.id, user_id: actor.id_nik },
+        transaction: t,
+      });
+      if (!membership) {
+        throw ApiError.forbidden('Anda bukan anggota project ini');
+      }
+      if (membership.membership_role !== 'CONTRIBUTOR') {
+        throw ApiError.forbidden('Role anggota project Anda hanya dapat melihat project ini');
+      }
+    }
+
     const assigneeId = actorRole === ROLES.STAFF ? actor.id_nik : payload.assignee_id || actor.id_nik;
     if (assigneeId) {
       const assignee = await User.findByPk(assigneeId, {
@@ -250,8 +264,72 @@ const createTaskFromTemplate = async (templateId, payload, actor, ipAddress = nu
       transaction: t,
     });
 
+    // Poin 7: notifikasi penugasan ke PIC (sama dengan createTask, tanpa notifikasi ke diri sendiri).
+    if (assigneeId && assigneeId !== actor.id_nik) {
+      await createNotification(
+        {
+          id_nik: assigneeId,
+          id_task: task.id,
+          title: 'Penugasan Tugas Baru',
+          body: `Anda ditugaskan pada tugas "${task.title}" oleh ${actor.nama_karyawan || 'atasan Anda'}.`,
+          type: 'TASK_ASSIGNED',
+        },
+        { transaction: t }
+      );
+    }
+
     return task;
   });
+};
+
+
+const templateBulkCache = new Map();
+const TEMPLATE_BULK_TTL_MS = 5 * 60 * 1000;
+const getTemplateBulkCache = (key) => {
+  if (!key) return null;
+  const e = templateBulkCache.get(key);
+  if (!e) return null;
+  if (e.expiresAt < Date.now()) { templateBulkCache.delete(key); return null; }
+  return e.value;
+};
+const setTemplateBulkCache = (key, value) => {
+  if (!key) return;
+  templateBulkCache.set(key, { value, expiresAt: Date.now() + TEMPLATE_BULK_TTL_MS });
+};
+
+const createTasksFromTemplateBulk = async (templateId, payload, actor, ipAddress = null) => {
+  const clientRequestId = payload.client_request_id ? String(payload.client_request_id).trim() : null;
+  const cacheKey = clientRequestId ? `${actor.id_nik}:tpl:${templateId}:${clientRequestId}` : null;
+  const cached = getTemplateBulkCache(cacheKey);
+  if (cached) return { ...cached, idempotent_replay: true };
+
+  const rawIds = Array.isArray(payload.assignee_ids) ? payload.assignee_ids : [];
+  let uniqueIds = Array.from(new Set(rawIds.filter(Boolean)));
+  const actorRole = getRoleName(actor);
+  if (actorRole === ROLES.STAFF) {
+    uniqueIds = uniqueIds.length > 0 ? [actor.id_nik] : [];
+  }
+
+  if (uniqueIds.length === 0) {
+    const task = await createTaskFromTemplate(templateId, { ...payload, assignee_id: payload.assignee_id || null }, actor, ipAddress);
+    const result = { mode: 'SINGLE', created_count: 1, failed_count: 0, created: [{ assignee_id: task.assignee_id || null, task }], failed: [] };
+    setTemplateBulkCache(cacheKey, result);
+    return result;
+  }
+
+  const created = [];
+  const failed = [];
+  for (const assigneeId of uniqueIds) {
+    try {
+      const task = await createTaskFromTemplate(templateId, { ...payload, assignee_id: assigneeId }, actor, ipAddress);
+      created.push({ assignee_id: assigneeId, task });
+    } catch (err) {
+      failed.push({ assignee_id: assigneeId, message: err?.message || 'Gagal membuat tugas dari template', code: err?.code || 'TASK_CREATE_FAILED' });
+    }
+  }
+  const result = { mode: 'BULK_PER_ASSIGNEE', created_count: created.length, failed_count: failed.length, created, failed };
+  setTemplateBulkCache(cacheKey, result);
+  return result;
 };
 
 module.exports = {
@@ -261,4 +339,5 @@ module.exports = {
   updateTemplate,
   deleteTemplate,
   createTaskFromTemplate,
+  createTasksFromTemplateBulk,
 };

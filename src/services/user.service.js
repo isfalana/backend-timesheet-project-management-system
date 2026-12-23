@@ -85,14 +85,23 @@ const getUserById = async (idNik, actor) => {
     throw ApiError.notFound('Pengguna tidak ditemukan');
   }
 
-  if (actorRole === ROLES.KEPALA_UNIT && user.id_unit !== actor.id_unit) {
-    throw ApiError.forbidden('Anda hanya dapat melihat anggota di unit Anda');
+  if (actorRole === ROLES.ADMIN) {
+    return user;
   }
-  if (actorRole === ROLES.STAFF && user.id_nik !== actor.id_nik) {
-    throw ApiError.forbidden('Anda tidak memiliki akses melihat detail pengguna lain');
+  if (actorRole === ROLES.KEPALA_UNIT) {
+    if (user.id_unit !== actor.id_unit) {
+      throw ApiError.forbidden('Anda hanya dapat melihat anggota di unit Anda');
+    }
+    return user;
+  }
+  if (actorRole === ROLES.STAFF) {
+    if (user.id_nik !== actor.id_nik) {
+      throw ApiError.forbidden('Anda tidak memiliki akses melihat detail pengguna lain');
+    }
+    return user;
   }
 
-  return user;
+  throw ApiError.forbidden('Role Anda tidak memiliki akses untuk melihat detail pengguna ini');
 };
 
 const createUser = async (payload, actorId, ipAddress = null) => {
