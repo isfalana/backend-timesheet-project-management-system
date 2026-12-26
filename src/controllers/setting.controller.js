@@ -8,9 +8,18 @@ const getAllSettings = asyncHandler(async (_req, res) => {
 });
 
 const updateWorkHoursPolicy = asyncHandler(async (req, res) => {
+  // UI disederhanakan: jam kerja normal = ambang peringatan.
+  // Tetap simpan warn_over_minutes untuk kompatibilitas policy/worklog lama.
+  const payload = {
+    standard_daily_minutes: req.body.standard_daily_minutes,
+    max_daily_minutes: req.body.max_daily_minutes,
+    warn_over_minutes: req.body.standard_daily_minutes,
+    allow_future_worklog_days: req.body.allow_future_worklog_days,
+  };
+
   const updated = await settingService.updateSetting(
     'work_hours_policy',
-    req.body,
+    payload,
     req.user.id_nik,
     'Kebijakan validasi jam kerja harian',
     req.ip
