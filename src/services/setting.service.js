@@ -56,10 +56,19 @@ const getSetting = async (key, defaultValue = null) => {
 
 const getWorkHoursPolicy = async () => {
   const stored = await getSetting('work_hours_policy', null);
-  return {
+  const merged = {
     ...DEFAULT_WORK_HOURS_POLICY,
     ...(stored || {}),
   };
+
+  // Sederhanakan perilaku: "jam kerja normal" adalah ambang peringatan.
+  // Normalisasi ini juga menjaga kompatibilitas data lama yang mungkin
+  // masih memiliki warn_over_minutes berbeda dari standard_daily_minutes.
+  if (merged.standard_daily_minutes != null) {
+    merged.warn_over_minutes = merged.standard_daily_minutes;
+  }
+
+  return merged;
 };
 
 const getAllSettings = async () => {
@@ -86,6 +95,15 @@ const getAllSettings = async () => {
       description: 'Kebijakan validasi jam kerja harian',
       updated_by: null,
       updated_at: null,
+    };
+  } else if (map.work_hours_policy.value?.standard_daily_minutes != null) {
+    // Normalisasi tampilan/kompatibilitas: jam normal = ambang peringatan.
+    map.work_hours_policy = {
+      ...map.work_hours_policy,
+      value: {
+        ...map.work_hours_policy.value,
+        warn_over_minutes: map.work_hours_policy.value.standard_daily_minutes,
+      },
     };
   }
 
