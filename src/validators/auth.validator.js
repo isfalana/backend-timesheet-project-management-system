@@ -3,8 +3,8 @@ const { z } = require('zod');
 const loginSchema = {
   body: z
     .object({
-      id_nik: z.string().trim().min(1, 'id_nik wajib diisi').max(32).optional(),
-      identifier: z.string().trim().min(1, 'id_nik wajib diisi').max(32).optional(),
+      id_nik: z.string().trim().min(1, 'id_nik wajib diisi').max(8, 'id_nik maksimal 8 karakter').optional(),
+      identifier: z.string().trim().min(1, 'id_nik wajib diisi').max(8, 'id_nik maksimal 8 karakter').optional(),
       password: z.string().min(1, 'Kata sandi wajib diisi'),
     })
     .refine((data) => Boolean(data.id_nik || data.identifier), {

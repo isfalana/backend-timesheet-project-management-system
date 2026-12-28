@@ -13,6 +13,8 @@ const {
   createSubtaskSchema,
   updateSubtaskSchema,
   deleteSubtaskSchema,
+  dailyChecklistQuerySchema,
+  updateDailyChecklistSchema,
   createCommentSchema,
   attachmentParamSchema,
   uploadAttachmentSchema,
@@ -37,6 +39,14 @@ router.get('/:id/progress-history', validate(taskIdSchema), taskController.getPr
 router.post('/:id/subtasks', validate(createSubtaskSchema), taskController.addSubtask);
 router.patch('/:id/subtasks/:subtaskId', validate(updateSubtaskSchema), taskController.updateSubtask);
 router.delete('/:id/subtasks/:subtaskId', validate(deleteSubtaskSchema), taskController.deleteSubtask);
+
+// Checklist harian (project rutin + carry-over)
+router.get('/:id/daily-checklist', validate(dailyChecklistQuerySchema), taskController.getDailyChecklist);
+router.patch(
+  '/:id/daily-checklist/:checkId',
+  validate(updateDailyChecklistSchema),
+  taskController.updateDailySubtaskCheck
+);
 
 // Comments & Notes
 router.post('/:id/comments', validate(createCommentSchema), taskController.addComment);

@@ -12,6 +12,7 @@ const {
   Role,
   ActivityTemplate,
   Worklog,
+  DailySubtaskCheck,
   ProgressHistory,
   TaskComment,
   TaskAttachment,
@@ -31,6 +32,13 @@ const { uploadRoot } = require('../middleware/upload');
 const { recordActivity } = require('./audit.service');
 const { createNotification } = require('./notification.service');
 const { getSubtaskProgress } = require('./subtask-progress.service');
+const {
+  isRoutineTask,
+  ensureDailyChecklist,
+  getDailyChecklistProgress,
+  getLatestDailyDate,
+  syncDailyChecklistProgress,
+} = require('./daily-checklist.service');
 
 const TASK_LIST_INCLUDE = [
   { model: Project, as: 'project', attributes: ['id', 'name', 'code', 'project_type'] },
@@ -54,7 +62,10 @@ const TASK_DETAIL_INCLUDE = [
     model: Worklog,
     as: 'worklogs',
     separate: true,
-    include: [{ model: User, as: 'user', attributes: ['id_nik', 'nama_karyawan'] }],
+    include: [
+      { model: User, as: 'user', attributes: ['id_nik', 'nama_karyawan'] },
+      { model: DailySubtaskCheck, as: 'dailyChecks' },
+    ],
     order: [['work_date', 'DESC'], ['created_at', 'DESC']],
   },
   {
@@ -604,13 +615,30 @@ const changeTaskStatus = async (id, payload, actor, ipAddress = null) => {
       throw ApiError.badRequest('Catatan revisi wajib diisi saat mengembalikan task ke status REVISION');
     }
 
+    const isRoutine = await isRoutineTask(task, t);
     if ([TASK_STATUS.SUBMITTED, TASK_STATUS.APPROVED].includes(nextStatus)) {
-      const totalSubtasks = await Subtask.count({ where: { task_id: id }, transaction: t });
-      if (totalSubtasks > 0) {
-        const completedSubtasks = await Subtask.count({
-          where: { task_id: id, is_completed: true },
+      let routineSummary = isRoutine
+        ? await getDailyChecklistProgress(task.id, { transaction: t })
+        : null;
+      if (isRoutine && !routineSummary) {
+        await ensureDailyChecklist({
+          task,
+          userId: task.assignee_id || actor.id_nik,
+          workDate: getTodayJakarta(),
           transaction: t,
         });
+        routineSummary = await getDailyChecklistProgress(task.id, { transaction: t });
+      }
+      const totalSubtasks = isRoutine
+        ? (routineSummary?.total || 0)
+        : await Subtask.count({ where: { task_id: id }, transaction: t });
+      if (totalSubtasks > 0) {
+        const completedSubtasks = isRoutine
+          ? (routineSummary?.completed || 0)
+          : await Subtask.count({
+              where: { task_id: id, is_completed: true },
+              transaction: t,
+            });
         if (completedSubtasks < totalSubtasks) {
           throw ApiError.badRequest(
             `Semua subtask harus selesai sebelum tugas ${nextStatus === TASK_STATUS.SUBMITTED ? 'dikirim untuk persetujuan' : 'disetujui'} (${completedSubtasks}/${totalSubtasks} selesai)`,
@@ -623,7 +651,7 @@ const changeTaskStatus = async (id, payload, actor, ipAddress = null) => {
 
     const prevStatus = task.status;
     const prevProgress = task.progress_percent;
-    const subtaskProgress = await getSubtaskProgress(task.id, t);
+    const subtaskProgress = await getSubtaskProgress(task.id, t, { routine: isRoutine });
     // A1: bila ada subtask, progress otomatis dari subtask (bukan manual).
     const nextProgress =
       subtaskProgress !== null
@@ -836,6 +864,21 @@ const deleteSubtask = async (taskId, subtaskId, actor) => {
     if (!subtask) throw ApiError.notFound('Subtask tidak ditemukan');
 
     const title = subtask.title;
+    const isRoutine = await isRoutineTask(task, t);
+    if (isRoutine) {
+      // Bersihkan instance harian tanggal berjalan/maju yang belum selesai SEBELUM
+      // template dihapus (FK ON DELETE SET NULL akan mengosongkan template_subtask_id).
+      // Riwayat checklist tanggal lalu tetap dipertahankan.
+      await DailySubtaskCheck.destroy({
+        where: {
+          task_id: task.id,
+          template_subtask_id: subtask.id,
+          is_completed: false,
+          work_date: { [Op.gte]: getTodayJakarta() },
+        },
+        transaction: t,
+      });
+    }
     await subtask.destroy({ transaction: t });
     await syncSubtaskProgress(
       task,
@@ -956,6 +999,90 @@ const deleteAttachment = async (taskId, attachmentId, actor) => {
   fs.unlink(filePath, () => {});
 };
 
+const getDailyChecklist = async (taskId, query, actor) => {
+  const task = await Task.findByPk(taskId);
+  if (!task) throw ApiError.notFound('Task tidak ditemukan');
+  await assertTaskAccess(task, actor);
+
+  const workDate = query.work_date || getTodayJakarta();
+  const isRoutine = await isRoutineTask(task);
+  if (!isRoutine) {
+    return { is_routine: false, work_date: workDate, items: [], progress_percent: null };
+  }
+
+  const userId =
+    getRoleName(actor) === ROLES.STAFF
+      ? actor.id_nik
+      : query.user_id || task.assignee_id || actor.id_nik;
+
+  return sequelize.transaction(async (t) => {
+    const items = await ensureDailyChecklist({
+      task,
+      userId,
+      workDate,
+      transaction: t,
+    });
+    const summary = await getDailyChecklistProgress(task.id, { workDate, transaction: t });
+    const progressPercent = summary ? summary.progress_percent : null;
+    const latestDate = await getLatestDailyDate(task.id, t);
+    if (
+      progressPercent !== null &&
+      (!latestDate || workDate >= latestDate) &&
+      progressPercent !== Number(task.progress_percent || 0)
+    ) {
+      await task.update({ progress_percent: progressPercent }, { transaction: t });
+    }
+    return {
+      is_routine: true,
+      work_date: workDate,
+      items,
+      progress_percent: progressPercent,
+    };
+  });
+};
+
+const updateDailySubtaskCheck = async (taskId, checkId, payload, actor) => {
+  return sequelize.transaction(async (t) => {
+    const task = await Task.findByPk(taskId, { transaction: t, lock: t.LOCK.UPDATE });
+    if (!task) throw ApiError.notFound('Task tidak ditemukan');
+    await assertTaskAccess(task, actor, { write: true });
+
+    const check = await DailySubtaskCheck.findOne({
+      where: { id: checkId, task_id: taskId },
+      transaction: t,
+      lock: t.LOCK.UPDATE,
+    });
+    if (!check) throw ApiError.notFound('Item checklist harian tidak ditemukan');
+    if (getRoleName(actor) === ROLES.STAFF && check.user_id !== actor.id_nik) {
+      throw ApiError.forbidden('Anda hanya dapat mengubah checklist harian milik Anda sendiri');
+    }
+
+    const completionChanged =
+      payload.is_completed !== undefined &&
+      Boolean(payload.is_completed) !== Boolean(check.is_completed);
+    const updates = {};
+    if (payload.is_completed !== undefined) {
+      updates.is_completed = Boolean(payload.is_completed);
+    }
+    if (completionChanged) {
+      updates.completed_by = updates.is_completed ? actor.id_nik : null;
+      updates.completed_at = updates.is_completed ? new Date() : null;
+    }
+    await check.update(updates, { transaction: t });
+
+    const latestDate = await getLatestDailyDate(task.id, t);
+    if (latestDate === check.work_date) {
+      await syncDailyChecklistProgress(
+        task,
+        actor.id_nik,
+        t,
+        `${updates.is_completed ? 'Item checklist harian selesai' : 'Item checklist harian dibuka kembali'}: ${check.title}`
+      );
+    }
+    return check;
+  });
+};
+
 module.exports = {
   assertTaskAccess,
   listTasks,
@@ -969,6 +1096,8 @@ module.exports = {
   addSubtask,
   updateSubtask,
   deleteSubtask,
+  getDailyChecklist,
+  updateDailySubtaskCheck,
   addComment,
   getProgressHistory,
   addAttachment,

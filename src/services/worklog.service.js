@@ -1,5 +1,16 @@
 const { Op } = require('sequelize');
-const { sequelize, Worklog, Task, Project, Unit, User, ProgressHistory, ProjectMember, Subtask } = require('../models');
+const {
+  sequelize,
+  Worklog,
+  Task,
+  Project,
+  Unit,
+  User,
+  ProgressHistory,
+  ProjectMember,
+  Subtask,
+  DailySubtaskCheck,
+} = require('../models');
 const { ROLES, getRoleName } = require('../constants/roles');
 const { TASK_STATUS, WORKLOG_APPROVAL_STATUS, ALLOWED_TASK_TRANSITIONS } = require('../constants/statuses');
 const ApiError = require('../utils/ApiError');
@@ -10,6 +21,12 @@ const settingService = require('./setting.service');
 const { recordActivity } = require('./audit.service');
 const { createNotification } = require('./notification.service');
 const { getSubtaskProgress } = require('./subtask-progress.service');
+const {
+  isRoutineTask,
+  ensureDailyChecklist,
+  getDailyChecklistProgress,
+  getLatestDailyDate,
+} = require('./daily-checklist.service');
 
 const WORKLOG_INCLUDE = [
   {
@@ -21,6 +38,7 @@ const WORKLOG_INCLUDE = [
   { model: User, as: 'user', attributes: ['id_nik', 'nama_karyawan', 'id_role'] },
   { model: Unit, as: 'unit', attributes: ['id_unit', 'nama_unit'] },
   { model: User, as: 'reviewer', attributes: ['id_nik', 'nama_karyawan'] },
+  { model: DailySubtaskCheck, as: 'dailyChecks' },
 ];
 
 const recalculateTaskActualMinutes = async (taskId, transaction) => {
@@ -202,7 +220,19 @@ const createWorklog = async (payload, actor, ipAddress = null) => {
       throw ApiError.badRequest('Task sudah berstatus APPROVED. Minta Kepala Unit membuka status ke REVISION terlebih dahulu sebelum menambah worklog.');
     }
 
-    const subtaskProgress = await getSubtaskProgress(task.id, t);
+    const isRoutine = await isRoutineTask(task, t);
+    if (isRoutine) {
+      await ensureDailyChecklist({
+        task,
+        userId: actor.id_nik,
+        workDate: payload.work_date,
+        transaction: t,
+      });
+    }
+    const subtaskProgress = await getSubtaskProgress(task.id, t, {
+      workDate: isRoutine ? payload.work_date : null,
+      routine: isRoutine,
+    });
     const hasSubtasks = subtaskProgress !== null;
     const prevProgress = Number(task.progress_percent || 0);
     const progressPercent = hasSubtasks ? subtaskProgress : payload.progress_percent;
@@ -231,9 +261,16 @@ const createWorklog = async (payload, actor, ipAddress = null) => {
           'INVALID_STATUS_TRANSITION'
         );
       }
-      const totalSubtasks = await Subtask.count({ where: { task_id: task.id }, transaction: t });
+      const checklistSummary = isRoutine
+        ? await getDailyChecklistProgress(task.id, { workDate: payload.work_date, transaction: t })
+        : null;
+      const totalSubtasks = isRoutine
+        ? (checklistSummary?.total || 0)
+        : await Subtask.count({ where: { task_id: task.id }, transaction: t });
       if (totalSubtasks > 0) {
-        const completedSubtasks = await Subtask.count({ where: { task_id: task.id, is_completed: true }, transaction: t });
+        const completedSubtasks = isRoutine
+          ? (checklistSummary?.completed || 0)
+          : await Subtask.count({ where: { task_id: task.id, is_completed: true }, transaction: t });
         if (completedSubtasks < totalSubtasks) {
           throw ApiError.badRequest(
             `Semua subtask harus selesai sebelum tugas dikirim untuk persetujuan (${completedSubtasks}/${totalSubtasks} selesai)`,
@@ -269,11 +306,28 @@ const createWorklog = async (payload, actor, ipAddress = null) => {
       { transaction: t }
     );
 
+    if (isRoutine) {
+      await DailySubtaskCheck.update(
+        { worklog_id: worklog.id },
+        {
+          where: {
+            task_id: task.id,
+            work_date: payload.work_date,
+            worklog_id: null,
+          },
+          transaction: t,
+        }
+      );
+    }
+
     const prevStatus = task.status;
+    const latestRoutineDate = isRoutine ? await getLatestDailyDate(task.id, t) : null;
 
     const taskUpdates = {
       status: nextStatus,
-      progress_percent: progressPercent,
+      ...(!isRoutine || !latestRoutineDate || payload.work_date >= latestRoutineDate
+        ? { progress_percent: progressPercent }
+        : {}),
     };
     if (nextStatus === TASK_STATUS.SUBMITTED) {
       taskUpdates.submitted_at = new Date();
@@ -382,7 +436,25 @@ const updateWorklog = async (id, payload, actor, ipAddress = null) => {
 
     const nextDate = payload.work_date || worklog.work_date;
     const nextDuration = payload.duration_minutes ?? worklog.duration_minutes;
-    const subtaskProgress = await getSubtaskProgress(task.id, t);
+    const isRoutine = await isRoutineTask(task, t);
+    if (isRoutine) {
+      if (nextDate !== worklog.work_date) {
+        await DailySubtaskCheck.update(
+          { worklog_id: null },
+          { where: { worklog_id: worklog.id }, transaction: t }
+        );
+      }
+      await ensureDailyChecklist({
+        task,
+        userId: worklog.user_id,
+        workDate: nextDate,
+        transaction: t,
+      });
+    }
+    const subtaskProgress = await getSubtaskProgress(task.id, t, {
+      workDate: isRoutine ? nextDate : null,
+      routine: isRoutine,
+    });
     const hasSubtasks = subtaskProgress !== null;
     const nextProgress = hasSubtasks
       ? subtaskProgress
@@ -412,9 +484,27 @@ const updateWorklog = async (id, payload, actor, ipAddress = null) => {
 
     const prevProgress = task.progress_percent;
     await worklog.update(updates, { transaction: t });
+    if (isRoutine) {
+      await DailySubtaskCheck.update(
+        { worklog_id: worklog.id },
+        {
+          where: {
+            task_id: task.id,
+            work_date: nextDate,
+            worklog_id: null,
+          },
+          transaction: t,
+        }
+      );
+    }
     await recalculateTaskActualMinutes(task.id, t);
 
-    if (updates.progress_percent !== undefined && updates.progress_percent !== prevProgress) {
+    const latestRoutineDate = isRoutine ? await getLatestDailyDate(task.id, t) : null;
+    if (
+      updates.progress_percent !== undefined &&
+      updates.progress_percent !== prevProgress &&
+      (!isRoutine || !latestRoutineDate || nextDate >= latestRoutineDate)
+    ) {
       await task.update({ progress_percent: updates.progress_percent }, { transaction: t });
       await ProgressHistory.create(
         {
@@ -494,6 +584,10 @@ const deleteWorklog = async (id, actor, ipAddress = null) => {
     }
 
     const taskId = worklog.task_id;
+    await DailySubtaskCheck.update(
+      { worklog_id: null },
+      { where: { worklog_id: worklog.id }, transaction: t }
+    );
     await worklog.destroy({ transaction: t });
     await recalculateTaskActualMinutes(taskId, t);
 

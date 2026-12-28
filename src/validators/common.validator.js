@@ -12,7 +12,7 @@ const nikSchema = z
   .string()
   .trim()
   .min(1, 'id_nik wajib diisi')
-  .max(32, 'id_nik maksimal 32 karakter')
+  .max(8, 'id_nik maksimal 8 karakter')
   .regex(/^[a-zA-Z0-9._-]+$/, 'id_nik hanya boleh huruf, angka, titik, underscore, atau strip');
 
 const dateOnlySchema = z

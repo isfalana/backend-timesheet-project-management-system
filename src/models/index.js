@@ -13,6 +13,7 @@ const Project = require('./Project')(sequelize);
 const ProjectMember = require('./ProjectMember')(sequelize);
 const Task = require('./Task')(sequelize);
 const Subtask = require('./Subtask')(sequelize);
+const DailySubtaskCheck = require('./DailySubtaskCheck')(sequelize);
 const Worklog = require('./Worklog')(sequelize);
 const ProgressHistory = require('./ProgressHistory')(sequelize);
 const TaskComment = require('./TaskComment')(sequelize);
@@ -85,6 +86,14 @@ Subtask.belongsTo(Task, { foreignKey: 'task_id', as: 'task' });
 Subtask.belongsTo(User, { foreignKey: 'created_by', targetKey: 'id_nik', as: 'creator' });
 Subtask.belongsTo(User, { foreignKey: 'completed_by', targetKey: 'id_nik', as: 'completer' });
 
+// Daily checklist (opsi B: checklist harian + carry-over untuk task rutin)
+Task.hasMany(DailySubtaskCheck, { foreignKey: 'task_id', as: 'dailyChecks' });
+DailySubtaskCheck.belongsTo(Task, { foreignKey: 'task_id', as: 'task' });
+Subtask.hasMany(DailySubtaskCheck, { foreignKey: 'template_subtask_id', as: 'dailyChecks' });
+DailySubtaskCheck.belongsTo(Subtask, { foreignKey: 'template_subtask_id', as: 'templateSubtask' });
+Worklog.hasMany(DailySubtaskCheck, { foreignKey: 'worklog_id', as: 'dailyChecks' });
+DailySubtaskCheck.belongsTo(Worklog, { foreignKey: 'worklog_id', as: 'worklog' });
+
 // Worklog <-> Task / User / Unit
 Task.hasMany(Worklog, { foreignKey: 'task_id', as: 'worklogs' });
 Worklog.belongsTo(Task, { foreignKey: 'task_id', as: 'task' });
@@ -130,6 +139,7 @@ module.exports = {
   ProjectMember,
   Task,
   Subtask,
+  DailySubtaskCheck,
   Worklog,
   ProgressHistory,
   TaskComment,
