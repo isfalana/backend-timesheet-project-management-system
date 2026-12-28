@@ -14,12 +14,17 @@ const getSummary = async (query, actor) => {
   const actorRole = getRoleName(actor);
   const scopedUnitId = resolveUnitScope(actor, query.unit_id);
   const targetDate = query.date || getTodayJakarta();
+  const endOfTargetDate = new Date(`${targetDate}T23:59:59.999+07:00`);
   const weekRange = getWeekRangeJakarta(targetDate);
   const monthRange = getMonthRangeJakarta(targetDate);
   const dueSoonLimit = addDaysToDateString(targetDate, 3);
 
-  const taskWhere = {};
-  const projectWhere = {};
+  const taskWhere = {
+    created_at: { [Op.lte]: endOfTargetDate },
+  };
+  const projectWhere = {
+    created_at: { [Op.lte]: endOfTargetDate },
+  };
   const worklogWhere = {};
 
   if (scopedUnitId) {
@@ -60,11 +65,21 @@ const getSummary = async (query, actor) => {
     pendingReviewWorklogsCount,
   ] = await Promise.all([
     actorRole === ROLES.ADMIN
-      ? Unit.count({ where: scopedUnitId ? { id_unit: scopedUnitId } : {} })
+      ? Unit.count({
+          where: {
+            created_at: { [Op.lte]: endOfTargetDate },
+            ...(scopedUnitId ? { id_unit: scopedUnitId } : {}),
+          },
+        })
       : Promise.resolve(1),
     actorRole === ROLES.STAFF
       ? Promise.resolve(1)
-      : User.count({ where: scopedUnitId ? { id_unit: scopedUnitId } : {} }),
+      : User.count({
+          where: {
+            created_at: { [Op.lte]: endOfTargetDate },
+            ...(scopedUnitId ? { id_unit: scopedUnitId } : {}),
+          },
+        }),
     Project.count({
       where: {
         ...projectWhere,
@@ -124,6 +139,7 @@ const getSummary = async (query, actor) => {
     Worklog.count({
       where: {
         ...worklogWhere,
+        work_date: { [Op.lte]: targetDate },
         approval_status: 'RECORDED',
       },
     }),
@@ -145,7 +161,9 @@ const getSummary = async (query, actor) => {
 
   let missingWorklogUsers = [];
   if (actorRole !== ROLES.STAFF) {
-    const memberWhere = {};
+    const memberWhere = {
+      created_at: { [Op.lte]: endOfTargetDate },
+    };
     if (scopedUnitId) memberWhere.id_unit = scopedUnitId;
 
     const [members, loggedUsers] = await Promise.all([

@@ -112,6 +112,28 @@ const deleteSubtaskSchema = {
   }),
 };
 
+const dailyChecklistQuerySchema = {
+  params: idParamSchema,
+  query: z.object({
+    work_date: dateOnlySchema.optional(),
+    user_id: nikSchema.optional(),
+  }),
+};
+
+const dailyChecklistParamSchema = {
+  params: z.object({
+    id: uuidSchema,
+    checkId: uuidSchema,
+  }),
+};
+
+const updateDailyChecklistSchema = {
+  ...dailyChecklistParamSchema,
+  body: z.object({
+    is_completed: z.boolean(),
+  }),
+};
+
 const createCommentSchema = {
   params: idParamSchema,
   body: z.object({
@@ -173,6 +195,8 @@ module.exports = {
   createSubtaskSchema,
   updateSubtaskSchema,
   deleteSubtaskSchema,
+  dailyChecklistQuerySchema,
+  updateDailyChecklistSchema,
   createCommentSchema,
   attachmentParamSchema,
   uploadAttachmentSchema,

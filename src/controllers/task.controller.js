@@ -99,6 +99,24 @@ const deleteSubtask = asyncHandler(async (req, res) => {
   });
 });
 
+const getDailyChecklist = asyncHandler(async (req, res) => {
+  const result = await taskService.getDailyChecklist(req.params.id, req.query, req.user);
+  return sendSuccess(res, { data: result });
+});
+
+const updateDailySubtaskCheck = asyncHandler(async (req, res) => {
+  const check = await taskService.updateDailySubtaskCheck(
+    req.params.id,
+    req.params.checkId,
+    req.body,
+    req.user
+  );
+  return sendSuccess(res, {
+    message: 'Checklist harian berhasil diperbarui',
+    data: check,
+  });
+});
+
 const addComment = asyncHandler(async (req, res) => {
   const comment = await taskService.addComment(req.params.id, req.body, req.user);
   return sendSuccess(res, {
@@ -151,6 +169,8 @@ module.exports = {
   addSubtask,
   updateSubtask,
   deleteSubtask,
+  getDailyChecklist,
+  updateDailySubtaskCheck,
   addComment,
   uploadAttachment,
   downloadAttachment,
