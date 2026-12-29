@@ -31,7 +31,8 @@ const listUsers = async (query, actor) => {
   const requestedUnitId = query.id_unit || query.unit_id || null;
   const scopedUnitId = resolveUnitScope(actor, requestedUnitId);
   const showDeleted =
-    actorRole === ROLES.ADMIN && (query.include_deleted === true || query.is_active === false);
+    actorRole === ROLES.ADMIN &&
+    (query.include_deleted === true || query.include_deleted === 'true' || query.is_active === false || query.is_active === 'false');
 
   const where = {};
   if (scopedUnitId) where.id_unit = scopedUnitId;
@@ -138,6 +139,25 @@ const createUser = async (payload, actorId, ipAddress = null) => {
       if (role.nama_role !== ROLES.KEPALA_UNIT) {
         throw ApiError.badRequest('Hanya user dengan role KEPALA_UNIT yang dapat dijadikan kepala unit');
       }
+      const existingHead = await Unit.findOne({
+        where: { nik_karyawan: user.id_nik, id_unit: { [Op.ne]: payload.id_unit } },
+        attributes: ['id_unit', 'nama_unit'],
+        transaction: t,
+      });
+      if (existingHead) {
+        throw ApiError.badRequest(
+          `Pengguna ini sudah ditetapkan sebagai Kepala Unit di "${existingHead.nama_unit}"`
+        );
+      }
+      const targetUnit = await Unit.findByPk(payload.id_unit, {
+        attributes: ['id_unit', 'nama_unit', 'nik_karyawan'],
+        transaction: t,
+      });
+      if (targetUnit?.nik_karyawan && targetUnit.nik_karyawan !== user.id_nik) {
+        throw ApiError.badRequest(
+          `Unit "${targetUnit.nama_unit}" sudah memiliki Kepala Unit. Ubah Kepala Unit dari halaman Master Data > Unit.`
+        );
+      }
       await Unit.update(
         { nik_karyawan: user.id_nik },
         { where: { id_unit: payload.id_unit }, transaction: t }
@@ -185,7 +205,18 @@ const updateUser = async (idNik, payload, actorId, ipAddress = null) => {
       throw ApiError.badRequest('Setiap pengguna harus memiliki id_unit');
     }
 
+    const headedUnit = await Unit.findOne({
+      where: { nik_karyawan: user.id_nik },
+      attributes: ['id_unit', 'nama_unit'],
+      transaction: t,
+    });
+
     if (payload.is_active === false && !user.deleted_at) {
+      if (headedUnit) {
+        throw ApiError.badRequest(
+          `Pengguna ini masih menjabat sebagai Kepala Unit "${headedUnit.nama_unit}". Pindahkan/lepaskan jabatan Kepala Unit terlebih dahulu sebelum menonaktifkan akun.`
+        );
+      }
       await user.destroy({ transaction: t });
       await RefreshToken.update(
         { revoked_at: new Date() },
@@ -193,6 +224,18 @@ const updateUser = async (idNik, payload, actorId, ipAddress = null) => {
       );
     } else if (payload.is_active === true && user.deleted_at) {
       await user.restore({ transaction: t });
+    }
+
+    if (headedUnit && payload.id_role !== undefined && nextRole?.nama_role !== ROLES.KEPALA_UNIT) {
+      throw ApiError.badRequest(
+        `Pengguna ini masih menjabat sebagai Kepala Unit "${headedUnit.nama_unit}". Role Kepala Unit tidak dapat diubah sebelum jabatan kepala unit dilepas.`
+      );
+    }
+
+    if (headedUnit && payload.id_unit !== undefined && payload.id_unit !== headedUnit.id_unit) {
+      throw ApiError.badRequest(
+        `Pengguna ini masih menjabat sebagai Kepala Unit "${headedUnit.nama_unit}". Pindahkan/lepaskan jabatan Kepala Unit terlebih dahulu sebelum memindahkan unit.`
+      );
     }
 
     const updates = {};
@@ -207,6 +250,25 @@ const updateUser = async (idNik, payload, actorId, ipAddress = null) => {
     if (payload.set_as_unit_head && nextUnitId) {
       if (nextRole?.nama_role !== ROLES.KEPALA_UNIT) {
         throw ApiError.badRequest('Hanya user dengan role KEPALA_UNIT yang dapat dijadikan kepala unit');
+      }
+      const existingHead = await Unit.findOne({
+        where: { nik_karyawan: user.id_nik, id_unit: { [Op.ne]: nextUnitId } },
+        attributes: ['id_unit', 'nama_unit'],
+        transaction: t,
+      });
+      if (existingHead) {
+        throw ApiError.badRequest(
+          `Pengguna ini sudah ditetapkan sebagai Kepala Unit di "${existingHead.nama_unit}"`
+        );
+      }
+      const targetUnit = await Unit.findByPk(nextUnitId, {
+        attributes: ['id_unit', 'nama_unit', 'nik_karyawan'],
+        transaction: t,
+      });
+      if (targetUnit?.nik_karyawan && targetUnit.nik_karyawan !== user.id_nik) {
+        throw ApiError.badRequest(
+          `Unit "${targetUnit.nama_unit}" sudah memiliki Kepala Unit. Ubah Kepala Unit dari halaman Master Data > Unit.`
+        );
       }
       await Unit.update(
         { nik_karyawan: user.id_nik },
