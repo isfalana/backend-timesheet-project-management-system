@@ -29,6 +29,10 @@ const IDS = {
   PROJ_IT_ROUTINE: 'PRJ2611300002',
   PROJ_RM_AUDIT: 'PRJ2611300003',
 
+  PMB_IT_TS_STAFF1: 'PMB2611300001',
+  PMB_IT_RT_STAFF2: 'PMB2611300002',
+  PMB_RM_AD_STAFF1: 'PMB2611300003',
+
   TASK_IT_DASHBOARD: 'TSK2611300001',
   TASK_IT_BACKUP: 'TSK2611300002',
   TASK_RM_KLPCM: 'TSK2611300003',
@@ -142,6 +146,7 @@ module.exports = {
         workspace_id: IDS.WORKSPACE_RSPC,
         nik_karyawan: null,
         nama_unit: 'Teknologi Informasi',
+        code_prefix: 'IT',
         created_at: now,
         updated_at: now,
       },
@@ -150,6 +155,7 @@ module.exports = {
         workspace_id: IDS.WORKSPACE_RSPC,
         nik_karyawan: null,
         nama_unit: 'Rekam Medis',
+        code_prefix: 'RM',
         created_at: now,
         updated_at: now,
       },
@@ -158,6 +164,7 @@ module.exports = {
         workspace_id: IDS.WORKSPACE_RSPC,
         nik_karyawan: null,
         nama_unit: 'Pusdata',
+        code_prefix: 'PSD',
         created_at: now,
         updated_at: now,
       },
@@ -333,6 +340,37 @@ module.exports = {
       },
     ]);
 
+    // 6b. Project Members
+    await queryInterface.bulkInsert('project_members', [
+      {
+        id: IDS.PMB_IT_TS_STAFF1,
+        project_id: IDS.PROJ_IT_TIMESHEET,
+        user_id: IDS.NIK_STAFF_IT_1,
+        membership_role: 'CONTRIBUTOR',
+        created_by: IDS.NIK_KEPALA_IT,
+        created_at: now,
+        updated_at: now,
+      },
+      {
+        id: IDS.PMB_IT_RT_STAFF2,
+        project_id: IDS.PROJ_IT_ROUTINE,
+        user_id: IDS.NIK_STAFF_IT_2,
+        membership_role: 'CONTRIBUTOR',
+        created_by: IDS.NIK_KEPALA_IT,
+        created_at: now,
+        updated_at: now,
+      },
+      {
+        id: IDS.PMB_RM_AD_STAFF1,
+        project_id: IDS.PROJ_RM_AUDIT,
+        user_id: IDS.NIK_STAFF_RM_1,
+        membership_role: 'CONTRIBUTOR',
+        created_by: IDS.NIK_KEPALA_RM,
+        created_at: now,
+        updated_at: now,
+      },
+    ]);
+
     // 7. Task
     await queryInterface.bulkInsert('task', [
       {
@@ -373,7 +411,7 @@ module.exports = {
         target: 'Backup sukses tanpa corrupt dan log integritas tersimpan',
         result_summary: 'Backup harian telah berhasil diverifikasi oleh kepala unit',
         work_mode: 'ROUTINE',
-        priority: 'CRITICAL',
+        priority: 'URGENT',
         status: 'APPROVED',
         progress_percent: 100,
         estimated_minutes: 180,
@@ -593,9 +631,11 @@ module.exports = {
     await queryInterface.bulkDelete('system_settings', null, {});
     await queryInterface.bulkDelete('task_comment', null, {});
     await queryInterface.bulkDelete('task_history', null, {});
+    await queryInterface.bulkDelete('daily_subtask_check', null, {});
     await queryInterface.bulkDelete('worklog', null, {});
     await queryInterface.bulkDelete('subtask', null, {});
     await queryInterface.bulkDelete('task', null, {});
+    await queryInterface.bulkDelete('project_members', null, {});
     await queryInterface.bulkDelete('project', null, {});
     await queryInterface.bulkDelete('template_kegiatan', null, {});
     await queryInterface.bulkDelete('users', null, {});

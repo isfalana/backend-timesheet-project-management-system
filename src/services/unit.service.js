@@ -28,7 +28,8 @@ const listUnits = async (query, actor) => {
 
   const actorRole = getRoleName(actor);
   const showDeleted =
-    actorRole === ROLES.ADMIN && (query.include_deleted === true || query.is_active === false);
+    actorRole === ROLES.ADMIN &&
+    (query.include_deleted === true || query.include_deleted === 'true' || query.is_active === false || query.is_active === 'false');
 
   const where = {};
   if (query.workspace_id) where.workspace_id = query.workspace_id;
@@ -149,12 +150,27 @@ const promoteUserAsHead = async (nikKaryawan, idUnit, transaction) => {
   const headUser = await User.findByPk(nikKaryawan, {
     include: [{ model: Role, as: 'role' }],
     transaction,
+    paranoid: false,
   });
   if (!headUser) {
     throw ApiError.notFound('Calon Kepala Unit tidak ditemukan');
   }
+  if (headUser.deleted_at) {
+    throw ApiError.badRequest('Pengguna nonaktif tidak dapat ditetapkan sebagai Kepala Unit');
+  }
   if (getRoleName(headUser) === ROLES.ADMIN) {
     throw ApiError.badRequest('User dengan role ADMIN tidak dapat dijadikan Kepala Unit');
+  }
+
+  const existingHead = await Unit.findOne({
+    where: { nik_karyawan: nikKaryawan, id_unit: { [Op.ne]: idUnit } },
+    attributes: ['id_unit', 'nama_unit'],
+    transaction,
+  });
+  if (existingHead) {
+    throw ApiError.badRequest(
+      `Pengguna ini sudah ditetapkan sebagai Kepala Unit di "${existingHead.nama_unit}"`
+    );
   }
 
   const kepalaUnitRole = await Role.findOne({
