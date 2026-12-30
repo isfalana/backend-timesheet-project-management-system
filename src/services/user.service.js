@@ -109,7 +109,12 @@ const createUser = async (payload, actorId, ipAddress = null) => {
   await sequelize.transaction(async (t) => {
     const existingNik = await User.findByPk(payload.id_nik, { paranoid: false, transaction: t });
     if (existingNik) {
-      throw ApiError.conflict(`id_nik "${payload.id_nik}" sudah terdaftar`);
+      if (existingNik.deleted_at) {
+        throw ApiError.conflict(
+          `NIK "${payload.id_nik}" sudah terdaftar sebagai akun nonaktif. Aktifkan kembali akun tersebut lewat menu Pengguna (centang "Tampilkan akun nonaktif", lalu Ubah > Aktifkan).`
+        );
+      }
+      throw ApiError.conflict(`NIK "${payload.id_nik}" sudah terdaftar dan masih aktif.`);
     }
 
     const role = await Role.findByPk(payload.id_role, { transaction: t });
