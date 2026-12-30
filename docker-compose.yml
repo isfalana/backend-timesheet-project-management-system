@@ -68,10 +68,12 @@ services:
       start_period: 20s
       retries: 5
 
-  frontend:
+  ffrontend:
     build:
-      context: ../frontend
+      context: ../TimesheetAndProjectManagement
       dockerfile: Dockerfile
+      args:
+        VITE_API_BASE_URL: /api/v1
     container_name: timesheet_frontend
     restart: unless-stopped
     networks:
