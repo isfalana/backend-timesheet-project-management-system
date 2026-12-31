@@ -125,7 +125,7 @@ module.exports = {
     });
 
     await queryInterface.sequelize.query(
-      'CREATE UNIQUE INDEX uq_role_nama_role_active ON role (nama_role) WHERE deleted_at IS NULL;'
+      'CREATE UNIQUE INDEX IF NOT EXISTS uq_role_nama_role_active ON role (nama_role) WHERE deleted_at IS NULL;'
     );
 
     // 3. Unit (Singular, aligned with Aplikasi Laporan)
@@ -171,7 +171,7 @@ module.exports = {
     });
 
     await queryInterface.sequelize.query(
-      'CREATE UNIQUE INDEX uq_unit_nama_unit_active ON unit (nama_unit) WHERE deleted_at IS NULL;'
+      'CREATE UNIQUE INDEX IF NOT EXISTS uq_unit_nama_unit_active ON unit (nama_unit) WHERE deleted_at IS NULL;'
     );
 
     // 4. Users (Aligned with Aplikasi Laporan)
