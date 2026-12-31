@@ -32,13 +32,28 @@ const WORKLOG_INCLUDE = [
   {
     model: Task,
     as: 'task',
-    attributes: ['id', 'title', 'status', 'work_mode', 'progress_percent', 'estimated_minutes', 'actual_minutes', 'deadline'],
+    attributes: [
+      'id',
+      'project_id',
+      'title',
+      'status',
+      'work_mode',
+      'progress_percent',
+      'estimated_minutes',
+      'actual_minutes',
+      'deadline',
+    ],
     include: [{ model: Project, as: 'project', attributes: ['id', 'name', 'code'] }],
   },
   { model: User, as: 'user', attributes: ['id_nik', 'nama_karyawan', 'id_role'] },
   { model: Unit, as: 'unit', attributes: ['id_unit', 'nama_unit'] },
   { model: User, as: 'reviewer', attributes: ['id_nik', 'nama_karyawan'] },
-  { model: DailySubtaskCheck, as: 'dailyChecks' },
+  {
+    model: DailySubtaskCheck,
+    as: 'dailyChecks',
+    separate: true,
+    order: [['sort_order', 'ASC'], ['created_at', 'ASC']],
+  },
 ];
 
 const recalculateTaskActualMinutes = async (taskId, transaction) => {
