@@ -86,7 +86,7 @@ module.exports = {
         created_at: new Date(),
         updated_at: new Date(),
       },
-    ]);
+    ], { ignoreDuplicates: true });
 
     // 2. Template Kegiatan (Mirip template_tindakan)
     await queryInterface.createTable('template_kegiatan', {
