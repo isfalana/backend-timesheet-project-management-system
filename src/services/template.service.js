@@ -264,6 +264,20 @@ const createTaskFromTemplate = async (templateId, payload, actor, ipAddress = nu
       transaction: t,
     });
 
+    // Pastikan PIC yang dipilih otomatis menjadi anggota project (contributor) agar project/task terlihat.
+    if (assigneeId && project.id) {
+      const existingMember = await ProjectMember.findOne({
+        where: { project_id: project.id, user_id: assigneeId },
+        transaction: t,
+      });
+      if (!existingMember) {
+        await ProjectMember.create(
+          { project_id: project.id, user_id: assigneeId, membership_role: 'CONTRIBUTOR' },
+          { transaction: t }
+        );
+      }
+    }
+
     // Poin 7: notifikasi penugasan ke PIC (sama dengan createTask, tanpa notifikasi ke diri sendiri).
     if (assigneeId && assigneeId !== actor.id_nik) {
       await createNotification(

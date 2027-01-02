@@ -39,7 +39,7 @@ const envSchema = z.object({
   LOGIN_RATE_LIMIT_MAX: z.coerce.number().int().positive().default(15),
 
   UPLOAD_DIR: z.string().default('uploads'),
-  MAX_FILE_SIZE_MB: z.coerce.number().positive().default(5),
+  MAX_FILE_SIZE_MB: z.coerce.number().positive().default(2),
 });
 
 const parsed = envSchema.safeParse(process.env);
