@@ -94,6 +94,10 @@ module.exports = (sequelize) => {
         allowNull: false,
         defaultValue: 0,
       },
+      start_date: {
+        type: DataTypes.DATEONLY,
+        allowNull: true,
+      },
       deadline: {
         type: DataTypes.DATE,
         allowNull: true,

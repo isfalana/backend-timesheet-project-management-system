@@ -373,6 +373,7 @@ const createTask = async (payload, actor, ipAddress = null) => {
         progress_percent: initialProgress,
         estimated_minutes: payload.estimated_minutes ?? 0,
         actual_duration_minutes: 0,
+        start_date: payload.start_date || null,
         deadline: payload.deadline || null,
       },
       { transaction: t }
